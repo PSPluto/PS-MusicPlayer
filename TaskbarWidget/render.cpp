@@ -143,22 +143,34 @@ void TaskbarRenderer::LoadCoverFromBase64(const std::string &base64Str) {
     return;
 
   void *pBuffer = GlobalLock(hGlobal);
-  if (pBuffer) {
-    CryptStringToBinaryA(rawData.c_str(), 0, CRYPT_STRING_BASE64,
-                         (BYTE *)pBuffer, &dwDecodedSize, NULL, NULL);
-    GlobalUnlock(hGlobal);
-    IStream *pStream = NULL;
-    if (SUCCEEDED(CreateStreamOnHGlobal(hGlobal, TRUE, &pStream))) {
-      Bitmap *bmp = Bitmap::FromStream(pStream);
-      pStream->Release();
-      if (bmp && bmp->GetLastStatus() == Ok)
-        m_track.coverBitmap = bmp;
-      else {
-        if (bmp)
-          delete bmp;
-        m_track.coverBitmap = nullptr;
+  if (!pBuffer) {
+    GlobalFree(hGlobal);
+    return;
+  }
+
+  CryptStringToBinaryA(rawData.c_str(), 0, CRYPT_STRING_BASE64,
+                       (BYTE *)pBuffer, &dwDecodedSize, NULL, NULL);
+  GlobalUnlock(hGlobal);
+
+  IStream *pStream = NULL;
+  // fDeleteOnRelease=TRUE により、pStream->Release() 時に hGlobal も自動解放される
+  if (SUCCEEDED(CreateStreamOnHGlobal(hGlobal, TRUE, &pStream))) {
+    Bitmap *tempBmp = Bitmap::FromStream(pStream);
+    if (tempBmp && tempBmp->GetLastStatus() == Ok) {
+      int w = tempBmp->GetWidth();
+      int h = tempBmp->GetHeight();
+      if (w > 0 && h > 0) {
+        // GDI+ の仕様上、Bitmap::FromStream は元のストリームが生存している間のみアクセス可能です。
+        // ストリーム解放後のアクセス違反（0xC0000005: Use-After-Free）によるクラッシュを防ぐため、
+        // 独立したメモリを持つ Bitmap に複製してから一時ストリームを破棄します。
+        Bitmap *independentBmp = new Bitmap(w, h, PixelFormat32bppARGB);
+        Graphics g(independentBmp);
+        g.DrawImage(tempBmp, 0, 0, w, h);
+        m_track.coverBitmap = independentBmp;
       }
+      delete tempBmp;
     }
+    pStream->Release();
   }
 }
 

@@ -121,18 +121,29 @@ static int GetTrayLeftX() {
     HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", NULL);
     if (!hTaskbar) return 0;
 
-    int trayLeftX = 0;
+    static int s_cachedTrayLeft = 0;
+    static ULONGLONG s_lastUiaCheckTime = 0;
 
+    // 1. 最も軽量な Win32 API 検索を優先 (Windows 10 や一部の Windows 11)
     HWND hNotify = FindWindowExW(hTaskbar, NULL, L"TrayNotifyWnd", NULL);
     if (hNotify) {
         RECT rc;
         if (GetWindowRect(hNotify, &rc)) {
             if (rc.left > 300) {
+                s_cachedTrayLeft = rc.left;
                 return rc.left;
             }
         }
     }
 
+    // 2. UI Automation は重いプロセス間走査のため、最低 1500ms のスロットル間隔を設ける
+    ULONGLONG now = GetTickCount64();
+    if (s_cachedTrayLeft > 400 && (now - s_lastUiaCheckTime < 1500)) {
+        return s_cachedTrayLeft;
+    }
+    s_lastUiaCheckTime = now;
+
+    int trayLeftX = 0;
     IUIAutomation* pAutomation = NULL;
     HRESULT hr = CoCreateInstance(CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, IID_IUIAutomation, (void**)&pAutomation);
     if (SUCCEEDED(hr) && pAutomation) {
@@ -185,7 +196,11 @@ static int GetTrayLeftX() {
         pAutomation->Release();
     }
 
-    return trayLeftX;
+    if (trayLeftX > 400) {
+        s_cachedTrayLeft = trayLeftX;
+        return trayLeftX;
+    }
+    return s_cachedTrayLeft;
 }
 
 static void RepositionWindow() {
@@ -194,11 +209,15 @@ static void RepositionWindow() {
     HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", NULL);
     if (!hTaskbar) return;
 
+    bool parentRebound = false;
     if (GetParent(g_hWnd) != hTaskbar) {
         LONG_PTR curStyle = GetWindowLongPtrW(g_hWnd, GWL_STYLE);
         curStyle = (curStyle & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS;
         SetWindowLongPtrW(g_hWnd, GWL_STYLE, curStyle);
         SetParent(g_hWnd, hTaskbar);
+        SetWindowPos(g_hWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        ShowWindow(g_hWnd, SW_SHOWNOACTIVATE);
+        parentRebound = true;
     }
 
     RECT taskbarRect;
@@ -237,9 +256,24 @@ static void RepositionWindow() {
     ScreenToClient(hTaskbar, &pt);
 
     static int lastX = -999999, lastY = -999999, lastW = -1, lastH = -1;
-    if (pt.x == lastX && pt.y == lastY && g_widgetWidth == lastW && g_widgetHeight == lastH) {
+    static int s_warmupCount = 10; // 起動直後最初の10回（約5秒）は強制配置＆再描画
+    static int s_zorderKeepAlive = 0; // タスクバー再描画による Z-order 埋没を防ぐ定期補正
+
+    bool positionChanged = (pt.x != lastX || pt.y != lastY || g_widgetWidth != lastW || g_widgetHeight != lastH);
+
+    if (s_warmupCount > 0) {
+        s_warmupCount--;
+    } else if (!positionChanged && IsWindowVisible(g_hWnd) && !parentRebound) {
+        // 座標が変わっていなくても、約2秒ごと（4回に1回）に HWND_TOP を再設定して
+        // タスクバーの他の子要素やトレイ再描画で背面に隠れるのを防ぐ
+        s_zorderKeepAlive++;
+        if (s_zorderKeepAlive >= 4) {
+            s_zorderKeepAlive = 0;
+            SetWindowPos(g_hWnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
         return;
     }
+    s_zorderKeepAlive = 0;
     lastX = pt.x; lastY = pt.y; lastW = g_widgetWidth; lastH = g_widgetHeight;
 
     SetWindowPos(g_hWnd, HWND_TOP, pt.x, pt.y, g_widgetWidth, g_widgetHeight, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -411,7 +445,13 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         break;
     }
 
+    case WM_CLOSE:
+        g_running = false;
+        DestroyWindow(hWnd);
+        return 0;
+
     case WM_DESTROY:
+        g_running = false;
         KillTimer(hWnd, TIMER_MARQUEE);
         KillTimer(hWnd, TIMER_POSITION);
         PostQuitMessage(0);
@@ -424,7 +464,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 static VOID CALLBACK WinEventProc(HWINEVENTHOOK hWinEventHook, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD dwEventThread, DWORD dwmsEventTime) {
-    if (event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_SYSTEM_FOREGROUND) {
+    if (event == EVENT_SYSTEM_FOREGROUND) {
         RepositionWindow();
     }
 }
@@ -433,113 +473,135 @@ static void StdinIpcThread() {
     std::string line;
     while (g_running) {
         if (!std::getline(std::cin, line)) {
-            if (!g_running) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (std::cin.eof()) {
+                // 親プロセス（Electron）切断、パイプ破損、または EOF
+                g_running = false;
+                if (g_hWnd && IsWindow(g_hWnd)) {
+                    PostMessageW(g_hWnd, WM_CLOSE, 0, 0);
+                }
+                break;
+            }
             std::cin.clear();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
         if (line.empty()) continue;
 
-        std::string cmd = ExtractJsonValue(line, "cmd");
-        if (cmd == "set-main-hwnd") {
-            std::string hwndStr = ExtractJsonValue(line, "hwnd");
-            if (!hwndStr.empty()) {
-                try {
-                    g_hMainWnd = (HWND)(uintptr_t)std::stoull(hwndStr);
-                } catch (...) {}
+        try {
+            std::string cmd = ExtractJsonValue(line, "cmd");
+            if (cmd == "set-main-hwnd") {
+                std::string hwndStr = ExtractJsonValue(line, "hwnd");
+                if (!hwndStr.empty()) {
+                    try {
+                        g_hMainWnd = (HWND)(uintptr_t)std::stoull(hwndStr);
+                    } catch (...) {}
+                }
+            } else if (cmd == "update-track") {
+                std::string title           = ExtractJsonValue(line, "title");
+                std::string artist          = ExtractJsonValue(line, "artist");
+                std::string album           = ExtractJsonValue(line, "album");
+                std::string albumArtist     = ExtractJsonValue(line, "albumArtist");
+                std::string trackNumberStr  = ExtractJsonValue(line, "trackNumber");
+                std::string trackCountStr   = ExtractJsonValue(line, "albumTrackCount");
+                std::string genres          = ExtractJsonValue(line, "genres");
+                std::string picture         = ExtractJsonValue(line, "picture");
+                std::string isPlayingStr    = ExtractJsonValue(line, "isPlaying");
+                std::string durationStr     = ExtractJsonValue(line, "duration");
+                std::string color           = ExtractJsonValue(line, "color"); // optional per-track color
+
+                bool isPlaying = (isPlayingStr == "true");
+                double duration = 0.0;
+                try { if (!durationStr.empty()) duration = std::stod(durationStr); } catch (...) {}
+
+                uint32_t trackNumber = 0;
+                try { if (!trackNumberStr.empty()) trackNumber = (uint32_t)std::stoul(trackNumberStr); } catch (...) {}
+
+                uint32_t trackCount = 0;
+                try { if (!trackCountStr.empty()) trackCount = (uint32_t)std::stoul(trackCountStr); } catch (...) {}
+
+                // --- Update SMTC (called from IPC thread; WinRT is MTA-safe for updates) ---
+                g_smtc.UpdateTrack(
+                    Utf8ToWstring(title),
+                    Utf8ToWstring(artist),
+                    Utf8ToWstring(album),
+                    Utf8ToWstring(albumArtist),
+                    trackNumber,
+                    trackCount,
+                    Utf8ToWstring(genres),
+                    picture,
+                    duration);
+                g_smtc.UpdatePlayback(isPlaying);
+
+                // --- Update taskbar widget ---
+                std::lock_guard<std::mutex> lock(g_trackMutex);
+                g_pendingTrack.title = Utf8ToWstring(title);
+                g_pendingTrack.artist = Utf8ToWstring(artist);
+                g_pendingTrack.pictureBase64 = picture;
+                g_pendingTrack.isPlaying = isPlaying;
+                g_hasPendingTrack = true;
+                // トラックが切り替わったら前の曲のアクセントカラーをリセットする。
+                // "color" キーが付いていれば新しい色として適用、なければ空文字でリセット。
+                g_pendingColor = color; // color が空文字なら ParseRGB が失敗して hasCustomColor=false になる
+                g_hasPendingColor = true;
+
+                if (g_hWnd) PostMessageW(g_hWnd, WM_IPC_UPDATE, 0, 0);
+            } else if (cmd == "update-position") {
+                std::string positionStr = ExtractJsonValue(line, "position");
+                std::string durationStr = ExtractJsonValue(line, "duration");
+                double position = 0.0, duration = 0.0;
+                try { if (!positionStr.empty()) position = std::stod(positionStr); } catch (...) {}
+                try { if (!durationStr.empty()) duration = std::stod(durationStr); } catch (...) {}
+                if (duration > 0.0) {
+                    g_smtc.UpdatePosition(position, duration);
+                }
+            } else if (cmd == "update-playback") {
+                std::string isPlayingStr = ExtractJsonValue(line, "isPlaying");
+                bool isPlaying = (isPlayingStr == "true");
+
+                // Update SMTC playback status
+                g_smtc.UpdatePlayback(isPlaying);
+
+                std::lock_guard<std::mutex> lock(g_trackMutex);
+                g_pendingIsPlaying = isPlaying;
+                g_hasPendingPlayback = true;
+
+                if (g_hWnd) PostMessageW(g_hWnd, WM_IPC_UPDATE, 0, 0);
+            } else if (cmd == "visualizer-color") {
+                std::string color = ExtractJsonValue(line, "color");
+
+                std::lock_guard<std::mutex> lock(g_trackMutex);
+                g_pendingColor = color;
+                g_hasPendingColor = true;
+
+                if (g_hWnd) PostMessageW(g_hWnd, WM_IPC_UPDATE, 0, 0);
+            } else if (cmd == "show") {
+                if (g_hWnd) ShowWindow(g_hWnd, SW_SHOWNOACTIVATE);
+            } else if (cmd == "hide") {
+                if (g_hWnd) ShowWindow(g_hWnd, SW_HIDE);
+            } else if (cmd == "quit") {
+                g_smtc.Shutdown();
+                g_running = false;
+                if (g_hWnd) PostMessageW(g_hWnd, WM_CLOSE, 0, 0);
+                break;
             }
-        } else if (cmd == "update-track") {
-            std::string title           = ExtractJsonValue(line, "title");
-            std::string artist          = ExtractJsonValue(line, "artist");
-            std::string album           = ExtractJsonValue(line, "album");
-            std::string albumArtist     = ExtractJsonValue(line, "albumArtist");
-            std::string trackNumberStr  = ExtractJsonValue(line, "trackNumber");
-            std::string trackCountStr   = ExtractJsonValue(line, "albumTrackCount");
-            std::string genres          = ExtractJsonValue(line, "genres");
-            std::string picture         = ExtractJsonValue(line, "picture");
-            std::string isPlayingStr    = ExtractJsonValue(line, "isPlaying");
-            std::string durationStr     = ExtractJsonValue(line, "duration");
-            std::string color           = ExtractJsonValue(line, "color"); // optional per-track color
-
-            bool isPlaying = (isPlayingStr == "true");
-            double duration = 0.0;
-            try { if (!durationStr.empty()) duration = std::stod(durationStr); } catch (...) {}
-
-            uint32_t trackNumber = 0;
-            try { if (!trackNumberStr.empty()) trackNumber = (uint32_t)std::stoul(trackNumberStr); } catch (...) {}
-
-            uint32_t trackCount = 0;
-            try { if (!trackCountStr.empty()) trackCount = (uint32_t)std::stoul(trackCountStr); } catch (...) {}
-
-            // --- Update SMTC (called from IPC thread; WinRT is MTA-safe for updates) ---
-            g_smtc.UpdateTrack(
-                Utf8ToWstring(title),
-                Utf8ToWstring(artist),
-                Utf8ToWstring(album),
-                Utf8ToWstring(albumArtist),
-                trackNumber,
-                trackCount,
-                Utf8ToWstring(genres),
-                picture,
-                duration);
-            g_smtc.UpdatePlayback(isPlaying);
-
-            // --- Update taskbar widget ---
-            std::lock_guard<std::mutex> lock(g_trackMutex);
-            g_pendingTrack.title = Utf8ToWstring(title);
-            g_pendingTrack.artist = Utf8ToWstring(artist);
-            g_pendingTrack.pictureBase64 = picture;
-            g_pendingTrack.isPlaying = isPlaying;
-            g_hasPendingTrack = true;
-            // トラックが切り替わったら前の曲のアクセントカラーをリセットする。
-            // "color" キーが付いていれば新しい色として適用、なければ空文字でリセット。
-            g_pendingColor = color; // color が空文字なら ParseRGB が失敗して hasCustomColor=false になる
-            g_hasPendingColor = true;
-
-            if (g_hWnd) PostMessageW(g_hWnd, WM_IPC_UPDATE, 0, 0);
-        } else if (cmd == "update-position") {
-            std::string positionStr = ExtractJsonValue(line, "position");
-            std::string durationStr = ExtractJsonValue(line, "duration");
-            double position = 0.0, duration = 0.0;
-            try { if (!positionStr.empty()) position = std::stod(positionStr); } catch (...) {}
-            try { if (!durationStr.empty()) duration = std::stod(durationStr); } catch (...) {}
-            if (duration > 0.0) {
-                g_smtc.UpdatePosition(position, duration);
-            }
-        } else if (cmd == "update-playback") {
-            std::string isPlayingStr = ExtractJsonValue(line, "isPlaying");
-            bool isPlaying = (isPlayingStr == "true");
-
-            // Update SMTC playback status
-            g_smtc.UpdatePlayback(isPlaying);
-
-            std::lock_guard<std::mutex> lock(g_trackMutex);
-            g_pendingIsPlaying = isPlaying;
-            g_hasPendingPlayback = true;
-
-            if (g_hWnd) PostMessageW(g_hWnd, WM_IPC_UPDATE, 0, 0);
-        } else if (cmd == "visualizer-color") {
-            std::string color = ExtractJsonValue(line, "color");
-
-            std::lock_guard<std::mutex> lock(g_trackMutex);
-            g_pendingColor = color;
-            g_hasPendingColor = true;
-
-            if (g_hWnd) PostMessageW(g_hWnd, WM_IPC_UPDATE, 0, 0);
-        } else if (cmd == "show") {
-            if (g_hWnd) ShowWindow(g_hWnd, SW_SHOWNOACTIVATE);
-        } else if (cmd == "hide") {
-            if (g_hWnd) ShowWindow(g_hWnd, SW_HIDE);
-        } else if (cmd == "quit") {
-            g_smtc.Shutdown();
-            g_running = false;
-            if (g_hWnd) PostMessageW(g_hWnd, WM_CLOSE, 0, 0);
-            break;
+        } catch (...) {
+            // パース例外等によるスレッドクラッシュを防止
         }
     }
 }
 
 int main(int argc, char* argv[]) {
+    // 単一インスタンスミューテックス: ゾンビや二重起動の競合を防ぐ
+    HANDLE hMutex = CreateMutexW(NULL, TRUE, L"Local\\TransparentMusicPlayer_TaskbarWidget_Mutex");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND hOldWnd = FindWindowW(L"FluentFlyoutTaskbarWidgetClass", NULL);
+        if (hOldWnd) {
+            DWORD_PTR dwResult = 0;
+            SendMessageTimeoutW(hOldWnd, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 500, &dwResult);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        }
+    }
+
     // SMTC (WinRT) requires MTA; use MULTITHREADED so WinRT APIs work from
     // any thread. UIAutomation still works with APARTMENTTHREADED on the
     // same thread, but SMTC needs MTA for out-of-thread calls.
@@ -599,7 +661,7 @@ int main(int argc, char* argv[]) {
 
     g_hWinEventHook = SetWinEventHook(
         EVENT_SYSTEM_FOREGROUND,
-        EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_SYSTEM_FOREGROUND,
         NULL,
         WinEventProc,
         0, 0,
@@ -626,5 +688,9 @@ int main(int argc, char* argv[]) {
     g_smtc.Shutdown();
     winrt::uninit_apartment();
     CoUninitialize();
+    if (hMutex) {
+        ReleaseMutex(hMutex);
+        CloseHandle(hMutex);
+    }
     return (int)msg.wParam;
 }

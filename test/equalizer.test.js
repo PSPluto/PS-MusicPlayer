@@ -1,56 +1,5 @@
 const assert = require('assert');
-
-const EQUALIZER_PRESETS = {
-    flat: {
-        key: 'flat',
-        labelKey: 'eq-flat',
-        gains: [0, 0, 0, 0, 0]
-    },
-    bass: {
-        key: 'bass',
-        labelKey: 'eq-bass-boost',
-        gains: [6, 3, 0, 0, 0]
-    },
-    treble: {
-        key: 'treble',
-        labelKey: 'eq-treble-boost',
-        gains: [0, 0, 0, 3, 6]
-    },
-    vocal: {
-        key: 'vocal',
-        labelKey: 'eq-vocal',
-        gains: [-2, 1, 4, 2, 0]
-    },
-    rock: {
-        key: 'rock',
-        labelKey: 'eq-rock',
-        gains: [4, 2, -1, 2, 4]
-    },
-    pop: {
-        key: 'pop',
-        labelKey: 'eq-pop',
-        gains: [2, 1, 2, 2, 1]
-    },
-    radio: {
-        key: 'radio',
-        labelKey: 'eq-radio',
-        gains: [-6, -1, 5, 1, -5]
-    },
-    live: {
-        key: 'live',
-        labelKey: 'eq-live-stage',
-        gains: [7, 3, -1, 3, 5],
-        fx: true
-    }
-};
-
-const EQ_BANDS = [
-    { type: 'lowshelf',  frequency: 60,   q: 1 },
-    { type: 'peaking',   frequency: 250,  q: 1 },
-    { type: 'peaking',   frequency: 1000, q: 1 },
-    { type: 'peaking',   frequency: 4000, q: 1 },
-    { type: 'highshelf', frequency: 12000, q: 1 }
-];
+const { EQUALIZER_PRESETS, EQ_BANDS, buildSaturationCurve, buildHallImpulse, AudioEffectsManager } = require('../audio-effects');
 
 // Test 1: Preset structure and band count
 assert.strictEqual(EQ_BANDS.length, 5, 'EQ should have 5 frequency bands');
@@ -81,8 +30,13 @@ assert.ok(radioGains[0] < 0, 'Radio should cut low frequencies');
 assert.ok(radioGains[2] > 0, 'Radio should boost mid frequencies');
 assert.ok(radioGains[4] < 0, 'Radio should cut high frequencies');
 
+// Test 4b: Chill preset exists and has warm low-boost / high-cut (mellow/gentle) character
+assert.ok(EQUALIZER_PRESETS.chill, 'Chill preset should exist');
+const chillGains = EQUALIZER_PRESETS.chill.gains;
+assert.ok(chillGains[0] > 0 && chillGains[1] > 0, 'Chill should have warm low-end boost');
+assert.ok(chillGains[3] < 0 && chillGains[4] < 0, 'Chill should roll off high frequencies for mellow sound');
+
 // Test 5: Each preset is sufficiently distinct from every other preset
-// Euclidean distance between any two presets should be >= 3
 const presetKeys = Object.keys(EQUALIZER_PRESETS).filter(k => k !== 'flat');
 for (let i = 0; i < presetKeys.length; i++) {
     for (let j = i + 1; j < presetKeys.length; j++) {
@@ -93,8 +47,8 @@ for (let i = 0; i < presetKeys.length; i++) {
     }
 }
 
-// Test 6: Expected preset count (flat + 6 EQ-only + 1 FX = 8)
-assert.strictEqual(Object.keys(EQUALIZER_PRESETS).length, 8, 'Should have exactly 8 presets');
+// Test 6: Expected preset count (flat + 7 EQ-only + 1 FX = 9)
+assert.strictEqual(Object.keys(EQUALIZER_PRESETS).length, 9, 'Should have exactly 9 presets');
 
 // Test 7: Live Stage preset properties
 assert.ok(EQUALIZER_PRESETS.live, 'Live Stage preset should exist');
@@ -110,9 +64,17 @@ Object.entries(EQUALIZER_PRESETS).forEach(([key, preset]) => {
     }
 });
 
-// Test 9: Live preset EQ has boosted bass and presence (live PA character)
+// Test 9: Live preset EQ has boosted bass and presence (live PA character) without excessive volume
 const liveGains = EQUALIZER_PRESETS.live.gains;
 assert.ok(liveGains[0] >= 5, 'Live Stage should have strong sub-bass boost');
 assert.ok(liveGains[4] >= 3, 'Live Stage should have boosted highs for air/sparkle');
+liveGains.forEach(g => {
+    assert.ok(g <= 5, 'Live Stage gains should not exceed +5dB to prevent extreme volume jump');
+});
+
+// Test 10: Curve generator tests
+const curve = buildSaturationCurve(8);
+assert.strictEqual(curve.length, 8192, 'Saturation curve should be 8192 elements');
+assert.strictEqual(typeof AudioEffectsManager, 'function', 'AudioEffectsManager should be a class');
 
 console.log('All equalizer preset tests passed successfully!');

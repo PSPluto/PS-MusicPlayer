@@ -2,6 +2,9 @@ const { ipcRenderer, shell } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { ContextMenuManager, DialogManager } = require('./ui-managers');
+const { SORT_MODES, getTrackNumber, getDiskNumber, getAlbumName, compareSongsByTrack: compareSongsByTrackModule, applySortToSongs: sortSongsList } = require('./song-sorter');
+const { normalizeSearchFilterQuery, doesSearchQueryMatchTag: matchTagWithQuery, formatPlaylistTitleParts } = require('./title-formatter');
+const { AudioEffectsManager, EQUALIZER_PRESETS, EQ_BANDS } = require('./audio-effects');
 
 function getAudioFileUrl(filePath) {
     if (!filePath) return '';
@@ -70,27 +73,10 @@ function updateSongPosition(file, pos) {
 }
 
 // Sort state for "すべての曲" view
-// 'none' = 追加順 (デフォルト), 'title', 'artist', 'filename', 'track'
-const SORT_MODES = [
-    { key: 'none',     label: '追加順' },
-    { key: 'title',    label: '曲名順' },
-    { key: 'artist',   label: 'アーティスト順' },
-    { key: 'filename', label: 'ファイル名順' },
-    { key: 'track',    label: 'トラックナンバー順' },
-];
 let currentSortMode = localStorage.getItem('sortMode') || 'none';
 
-function normalizeSearchFilterQuery(rawQuery) {
-    const query = String(rawQuery || '').trim().toLowerCase();
-    if (!query) return '';
-    if (query === '#ハイレゾ') return 'flac';
-    return query.startsWith('.') ? query.slice(1) : query;
-}
-
 function doesSearchQueryMatchTag(tagText) {
-    if (!currentSearchQuery || !tagText) return false;
-    const query = normalizeSearchFilterQuery(currentSearchQuery);
-    return query.length > 0 && normalizeSearchFilterQuery(tagText) === query;
+    return matchTagWithQuery(tagText, currentSearchQuery);
 }
 
 // Dropdown backdrop and state management
@@ -447,76 +433,8 @@ function showSongContextMenu(e, file) {
     showContextMenu(triggerEl, items);
 }
 
-function getTrackNumber(file, meta) {
-    if (meta && typeof meta.trackNumber === 'number' && meta.trackNumber > 0) {
-        return meta.trackNumber;
-    }
-    const fileName = file.split(/[\\/]/).pop() || '';
-    const match = fileName.match(/^(\d{1,3})[\s._-]/);
-    if (match) {
-        const num = parseInt(match[1], 10);
-        if (!isNaN(num) && num > 0) return num;
-    }
-    return 0;
-}
-
-function getDiskNumber(file, meta) {
-    if (meta && typeof meta.diskNumber === 'number' && meta.diskNumber > 0) {
-        return meta.diskNumber;
-    }
-    const match = file.match(/(?:disc|cd)\s*(\d+)/i);
-    if (match) {
-        const num = parseInt(match[1], 10);
-        if (!isNaN(num) && num > 0) return num;
-    }
-    return 1;
-}
-
-function getAlbumName(file, meta) {
-    if (meta && meta.album && meta.album !== 'Unknown Album') {
-        return meta.album.trim();
-    }
-    return '';
-}
-
 function compareSongsByTrack(a, b) {
-    const ma = metadataCache[a];
-    const mb = metadataCache[b];
-
-    const albumA = getAlbumName(a, ma);
-    const albumB = getAlbumName(b, mb);
-
-    if (albumA && albumB && albumA !== albumB) {
-        const cmpAlbum = albumA.localeCompare(albumB, 'ja', { numeric: true, sensitivity: 'base' });
-        if (cmpAlbum !== 0) return cmpAlbum;
-    } else if (albumA && !albumB) {
-        return -1;
-    } else if (!albumA && albumB) {
-        return 1;
-    }
-
-    const diskA = getDiskNumber(a, ma);
-    const diskB = getDiskNumber(b, mb);
-    if (diskA !== diskB) {
-        return diskA - diskB;
-    }
-
-    const trackA = getTrackNumber(a, ma);
-    const trackB = getTrackNumber(b, mb);
-    if (trackA > 0 && trackB > 0) {
-        if (trackA !== trackB) return trackA - trackB;
-    } else if (trackA > 0 && trackB === 0) {
-        return -1;
-    } else if (trackA === 0 && trackB > 0) {
-        return 1;
-    }
-
-    const titleA = (ma && ma.title) ? ma.title : (a.split(/[\\/]/).pop() || '');
-    const titleB = (mb && mb.title) ? mb.title : (b.split(/[\\/]/).pop() || '');
-    const cmpTitle = titleA.localeCompare(titleB, 'ja', { numeric: true, sensitivity: 'base' });
-    if (cmpTitle !== 0) return cmpTitle;
-
-    return a.localeCompare(b, 'ja', { numeric: true });
+    return compareSongsByTrackModule(a, b, metadataCache);
 }
 
 async function sortPlaylistByTrackNumber(playlistName) {
@@ -872,7 +790,17 @@ if (btnSort) {
     };
 }
 
-const audio = document.getElementById('audio-player');
+// CrossfadePlaybackEngine インスタンスの初期化
+// デュアルデッキ (audio-player, audio-player-b) の同時オーバーラップ再生とゲイン制御を管理
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+const playbackEngine = new CrossfadePlaybackEngine({
+    audioA: document.getElementById('audio-player'),
+    audioB: document.getElementById('audio-player-b'),
+    audioCtx: audioCtx
+});
+
+// 既存コードとの完全な互換性を保つプロキシ
+const audio = playbackEngine.createProxy();
 const titleEl = document.getElementById('song-title');
 const artistEl = document.getElementById('song-artist');
 const mainFavoriteBtn = document.getElementById('main-favorite-btn');
@@ -934,50 +862,7 @@ if (mainFavoriteBtn) {
     };
 }
 
-// Equalizer Presets definition (5-band: 60Hz, 250Hz, 1kHz, 4kHz, 12kHz)
-const EQUALIZER_PRESETS = {
-    flat: {
-        key: 'flat',
-        labelKey: 'eq-flat',
-        gains: [0, 0, 0, 0, 0]
-    },
-    bass: {
-        key: 'bass',
-        labelKey: 'eq-bass-boost',
-        gains: [6, 3, 0, 0, 0]
-    },
-    treble: {
-        key: 'treble',
-        labelKey: 'eq-treble-boost',
-        gains: [0, 0, 0, 3, 6]
-    },
-    vocal: {
-        key: 'vocal',
-        labelKey: 'eq-vocal',
-        gains: [-2, 1, 4, 2, 0]
-    },
-    rock: {
-        key: 'rock',
-        labelKey: 'eq-rock',
-        gains: [4, 2, -1, 2, 4]
-    },
-    pop: {
-        key: 'pop',
-        labelKey: 'eq-pop',
-        gains: [2, 1, 2, 2, 1]
-    },
-    radio: {
-        key: 'radio',
-        labelKey: 'eq-radio',
-        gains: [-6, -1, 5, 1, -5]
-    },
-    live: {
-        key: 'live',
-        labelKey: 'eq-live-stage',
-        gains: [7, 3, -1, 3, 5],
-        fx: true
-    }
-};
+
 
 let currentEqualizerPreset = localStorage.getItem('player_equalizerPreset') || 'flat';
 if (!EQUALIZER_PRESETS[currentEqualizerPreset]) {
@@ -1059,15 +944,42 @@ function showEqualizerDropdown() {
     dropdown.onpointerdown = (e) => e.stopPropagation();
     dropdown.onclick = (e) => e.stopPropagation();
 
+    const isCollapsed = !isExpanded;
+    if (isCollapsed) {
+        dropdown.classList.add('compact');
+    }
+
     const rect = mainEqualizerBtn.getBoundingClientRect();
-    dropdown.style.top = (rect.bottom + 6) + 'px';
+    const top = rect.bottom + 6;
+    dropdown.style.top = top + 'px';
     dropdown.style.left = (rect.left - 40) + 'px';
+
+    if (isCollapsed) {
+        // シャドウ(約14px)およびウィンドウ下端からのマージンを考慮して見切れを防止
+        const shadowBottomMargin = 26;
+        const availableHeight = Math.max(50, window.innerHeight - top - shadowBottomMargin);
+        dropdown.style.maxHeight = availableHeight + 'px';
+    }
+
     document.body.appendChild(dropdown);
 
     requestAnimationFrame(() => {
+        const shadowSideMargin = 16;
         let left = rect.right - dropdown.offsetWidth;
-        if (left < 8) left = 8;
+        if (left + dropdown.offsetWidth > window.innerWidth - shadowSideMargin) {
+            left = window.innerWidth - dropdown.offsetWidth - shadowSideMargin;
+        }
+        if (left < shadowSideMargin) {
+            left = shadowSideMargin;
+        }
         dropdown.style.left = left + 'px';
+
+        if (isCollapsed) {
+            const activeItem = dropdown.querySelector('.eq-dropdown-item.active');
+            if (activeItem) {
+                activeItem.scrollIntoView({ block: 'nearest' });
+            }
+        }
     });
 }
 
@@ -1221,43 +1133,7 @@ if (abLoopClearBtn) {
 }
 
 
-function formatPlaylistTitleParts(text) {
-    const raw = String(text || '').trim();
-    if (!raw) {
-        return { titleText: '', tagParts: [] };
-    }
 
-    let remaining = raw;
-    const tagParts = [];
-
-    // 丸括弧 ( ... )
-    remaining = remaining.replace(/\s*\(([^)]*)\)/g, (_, inner) => {
-        const part = inner.trim();
-        if (part) tagParts.push(part);
-        return '';
-    });
-
-    // 角括弧 [ ... ]
-    remaining = remaining.replace(/\s*\[([^\]]*)\]/g, (_, inner) => {
-        const part = inner.trim();
-        if (part) tagParts.push(part);
-        return '';
-    });
-
-    // 末尾のダッシュ / ハイフンタグ
-    const dashTagMatch = remaining.match(/^(.*)\s+(?:--|—|–|-)\s+([^-–—\s][\s\S]*?)\s*$/u);
-    if (dashTagMatch) {
-        const titlePart = dashTagMatch[1].trim();
-        const tagPart = dashTagMatch[2].trim();
-        if (titlePart && tagPart) {
-            tagParts.push(tagPart);
-            remaining = titlePart;
-        }
-    }
-
-    const titleText = remaining.trim() || raw;
-    return { titleText, tagParts };
-}
 
 function populatePlaylistItemTitle(li, rawTitle) {
     const { titleText, tagParts } = formatPlaylistTitleParts(rawTitle);
@@ -1403,8 +1279,6 @@ updateLoopUI();
 
 const volumeBar = document.getElementById('volume-bar');
 
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-const audioSource = audioCtx.createMediaElementSource(audio);
 const analyser = audioCtx.createAnalyser();
 const visualizerData = new Uint8Array(analyser.frequencyBinCount);
 let currentAudioUsesSox = false;
@@ -1412,196 +1286,249 @@ const soxInfoPromise = ipcRenderer.invoke('get-sox-info')
     .then(info => Boolean(info && info.available))
     .catch(() => false);
 
-const EQ_BANDS = [
-    { type: 'lowshelf',  frequency: 60,   q: 1 },
-    { type: 'peaking',   frequency: 250,  q: 1 },
-    { type: 'peaking',   frequency: 1000, q: 1 },
-    { type: 'peaking',   frequency: 4000, q: 1 },
-    { type: 'highshelf', frequency: 12000, q: 1 }
-];
+analyser.fftSize = 256;
 
-const eqFilters = EQ_BANDS.map(band => {
-    const filter = audioCtx.createBiquadFilter();
-    filter.type = band.type;
-    filter.frequency.value = band.frequency;
-    filter.Q.value = band.q;
-    filter.gain.value = 0;
-    return filter;
-});
+// AudioEffectsManager は playbackEngine のマスター入力ノードに接続
+const audioEffects = new AudioEffectsManager(audioCtx, playbackEngine.getMasterInputNode(), analyser);
 
 function applyEqualizerPreset(presetKey) {
-    const preset = EQUALIZER_PRESETS[presetKey] || EQUALIZER_PRESETS.flat;
+    const preset = audioEffects.applyPreset(presetKey);
     currentEqualizerPreset = preset.key;
     try {
         localStorage.setItem('player_equalizerPreset', preset.key);
     } catch (e) {}
-
-    const now = audioCtx.currentTime;
-    preset.gains.forEach((gainValue, index) => {
-        if (eqFilters[index]) {
-            eqFilters[index].gain.setTargetAtTime(gainValue, now, 0.05);
-        }
-    });
-
-    // Toggle Live Stage FX (compressor + saturator + reverb + stereo widener)
-    if (typeof setLiveFxEnabled === 'function') {
-        setLiveFxEnabled(!!preset.fx);
-    }
-
     updateEqualizerButtonUI();
-}
-
-analyser.fftSize = 256;
-let lastEqNode = audioSource;
-eqFilters.forEach(filter => {
-    lastEqNode.connect(filter);
-    lastEqNode = filter;
-});
-
-// ── Live Stage FX chain (always created, bypassed when inactive) ──
-
-// 1. Compressor — PA-system-style brick-wall compression for massive loudness
-// Initialized in bypass state (threshold=0, ratio=1 → transparent)
-const liveCompressor = audioCtx.createDynamicsCompressor();
-liveCompressor.threshold.value = 0;
-liveCompressor.knee.value = 4;
-liveCompressor.ratio.value = 1;
-liveCompressor.attack.value = 0.002;
-liveCompressor.release.value = 0.15;
-
-// 2. Wave Shaper — soft-clip saturation for driven-speaker warmth
-const liveSaturator = audioCtx.createWaveShaper();
-function buildSaturationCurve(amount) {
-    const n = 8192;
-    const curve = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-        const x = (i * 2) / n - 1;
-        curve[i] = (Math.PI + amount) * x / (Math.PI + amount * Math.abs(x));
-    }
-    return curve;
-}
-liveSaturator.curve = null; // bypass initially
-liveSaturator.oversample = '4x';
-
-// 3. Convolver — algorithmic hall-impulse reverb (generated, no external file)
-function buildHallImpulse(ctx, duration, decay) {
-    const length = Math.floor(ctx.sampleRate * duration);
-    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-        const data = impulse.getChannelData(ch);
-        for (let i = 0; i < length; i++) {
-            data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
-        }
-    }
-    return impulse;
-}
-const liveConvolver = audioCtx.createConvolver();
-liveConvolver.buffer = buildHallImpulse(audioCtx, 2.2, 2.8);
-
-const liveReverbGain = audioCtx.createGain();  // wet level
-liveReverbGain.gain.value = 0;
-const liveDryGain = audioCtx.createGain();      // dry level
-liveDryGain.gain.value = 1;
-const liveReverbMerge = audioCtx.createGain();  // mix point
-
-// 4. Stereo Widener — Haas effect via per-channel micro-delay
-const liveSplitter = audioCtx.createChannelSplitter(2);
-const liveMerger = audioCtx.createChannelMerger(2);
-const liveDelayL = audioCtx.createDelay(0.05);
-const liveDelayR = audioCtx.createDelay(0.05);
-liveDelayL.delayTime.value = 0;
-liveDelayR.delayTime.value = 0;
-
-// 5. Post-FX makeup gain
-const liveMakeupGain = audioCtx.createGain();
-liveMakeupGain.gain.value = 1.0;
-
-// Wire the FX chain: EQ → compressor → saturator → reverb dry/wet → widener → makeup → analyser
-lastEqNode.connect(liveCompressor);
-liveCompressor.connect(liveSaturator);
-
-// Reverb send: saturator splits into dry + convolver-wet, mixed together
-liveSaturator.connect(liveDryGain);
-liveSaturator.connect(liveConvolver);
-liveConvolver.connect(liveReverbGain);
-liveDryGain.connect(liveReverbMerge);
-liveReverbGain.connect(liveReverbMerge);
-
-// Stereo widener: split → per-channel delay → merge
-liveReverbMerge.connect(liveSplitter);
-liveSplitter.connect(liveDelayL, 0);
-liveSplitter.connect(liveDelayR, 1);
-liveDelayL.connect(liveMerger, 0, 0);
-liveDelayR.connect(liveMerger, 0, 1);
-
-liveMerger.connect(liveMakeupGain);
-liveMakeupGain.connect(analyser);
-analyser.connect(audioCtx.destination);
-
-// FX state management
-let liveFxActive = false;
-
-function setLiveFxEnabled(enabled) {
-    const now = audioCtx.currentTime;
-    const ramp = 0.08;
-
-    if (enabled && !liveFxActive) {
-        // Activate FX chain
-        liveCompressor.threshold.setTargetAtTime(-18, now, ramp);
-        liveCompressor.ratio.setTargetAtTime(10, now, ramp);
-
-        liveSaturator.curve = buildSaturationCurve(8);
-
-        liveReverbGain.gain.setTargetAtTime(0.28, now, ramp);
-        liveDryGain.gain.setTargetAtTime(0.82, now, ramp);
-
-        liveDelayL.delayTime.setTargetAtTime(0.012, now, ramp);  // 12ms left offset
-        liveDelayR.delayTime.setTargetAtTime(0.0, now, ramp);    // right stays centered
-
-        liveMakeupGain.gain.setTargetAtTime(1.35, now, ramp);
-
-        liveFxActive = true;
-    } else if (!enabled && liveFxActive) {
-        // Bypass: make FX chain transparent
-        liveCompressor.threshold.setTargetAtTime(0, now, ramp);
-        liveCompressor.ratio.setTargetAtTime(1, now, ramp);
-
-        liveSaturator.curve = null; // linear pass-through
-
-        liveReverbGain.gain.setTargetAtTime(0, now, ramp);
-        liveDryGain.gain.setTargetAtTime(1, now, ramp);
-
-        liveDelayL.delayTime.setTargetAtTime(0, now, ramp);
-        liveDelayR.delayTime.setTargetAtTime(0, now, ramp);
-
-        liveMakeupGain.gain.setTargetAtTime(1.0, now, ramp);
-
-        liveFxActive = false;
-    }
 }
 
 applyEqualizerPreset(currentEqualizerPreset);
 
+// preferences.json の読み込みとリアルタイム同期
+ipcRenderer.invoke('get-preferences').then((prefs) => {
+    if (prefs) playbackEngine.setPreferences(prefs);
+    sendDebugState();
+}).catch(() => {});
+
+// ── デバッグウィンドウ連携 ────────────────────────────────
+let _debugRafId = null;
+function sendDebugState() {
+    const snap = playbackEngine.getDebugSnapshot();
+    ipcRenderer.send('debug-state', snap);
+}
+
+function sendDebugLog(msg, type = '') {
+    ipcRenderer.send('debug-log-entry', msg, type);
+}
+
+function startDebugLoop() {
+    if (_debugRafId) return;
+    function loop() {
+        sendDebugState();
+        _debugRafId = requestAnimationFrame(loop);
+    }
+    _debugRafId = requestAnimationFrame(loop);
+}
+function stopDebugLoop() {
+    if (_debugRafId) { cancelAnimationFrame(_debugRafId); _debugRafId = null; }
+}
+
+// デバッグウィンドウが開かれたら高頻度ループ開始（main からのイベントで制御）
+ipcRenderer.on('debug-window-opened', () => startDebugLoop());
+ipcRenderer.on('debug-window-closed', () => stopDebugLoop());
+// debug.html の準備完了通知を受けて即座に最新状態を送信
+ipcRenderer.on('debug-request-state', () => sendDebugState());
+
+// 常時 10fps 程度で軽量送信（クロスフェード中は RAF ループに昇格）
+setInterval(sendDebugState, 100);
+
+ipcRenderer.on('preferences-updated', (event, updated) => {
+    if (updated) {
+        playbackEngine.setPreferences(updated);
+        sendDebugState();
+    }
+});
+
 let isSwitchingTrack = false;
 
-audio.onplay = () => {
-    isSwitchingTrack = false;
-    syncPlaybackUI(true);
-    if (audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(e => console.error('AudioContext resume failed', e));
+// CrossfadePlaybackEngine と UI のコールバック連携
+playbackEngine.getNextTrackIndex = () => {
+    if (playlist.length === 0) return -1;
+    if (playlist.length === 1) return (loopMode === 'all') ? 0 : -1;
+    if (shuffleMode) {
+        let next = Math.floor(Math.random() * playlist.length);
+        if (playlist.length > 1 && next === currentSongIndex) {
+            next = (next + 1) % playlist.length;
+        }
+        return next;
     }
+    if (currentSongIndex < playlist.length - 1) {
+        return currentSongIndex + 1;
+    }
+    if (loopMode === 'all') {
+        return 0;
+    }
+    return -1;
 };
 
-audio.onpause = () => {
-    // 曲の切り替え中やシーク操作中の一時停止によるUIチラつきを防ぐ
+playbackEngine.getTrackUrl = (index) => {
+    return (index >= 0 && index < playlist.length) ? getAudioFileUrl(playlist[index]) : '';
+};
+
+playbackEngine.shouldPreventTransition = () => {
+    return isSeeking || isSwitchingTrack || (abLoopState.isOpen && abLoopState.end !== null) || (loopMode === 'one');
+};
+
+playbackEngine.onPlay = () => {
+    isSwitchingTrack = false;
+    syncPlaybackUI(true);
+};
+
+playbackEngine.onPause = () => {
     if (isSwitchingTrack || (isSeeking && wasPlayingBeforeSeek)) return;
     syncPlaybackUI(false);
 };
 
-audio.onerror = (e) => {
-    console.warn('Audio playback error:', currentPlayingFilePath, e);
+playbackEngine.onError = (e) => {
+    console.warn('Playback error:', currentPlayingFilePath, e);
     isSwitchingTrack = false;
     syncPlaybackUI(false);
+};
+
+playbackEngine.onTimeUpdate = (deckEl) => {
+    // A~B ループ処理
+    if (abLoopState.isOpen && abLoopState.end !== null) {
+        if (deckEl.currentTime >= abLoopState.end) {
+            const loopStart = (abLoopState.start !== null) ? abLoopState.start : 0;
+            deckEl.currentTime = loopStart;
+            return;
+        }
+    }
+
+    // シークバー更新
+    if (!isSeeking && deckEl.duration && isFinite(deckEl.duration) && deckEl.duration > 0) {
+        const progress = (deckEl.currentTime / deckEl.duration) * 100;
+        seekBar.value = progress || 0;
+        seekBar.style.setProperty('--progress', `${progress || 0}%`);
+        seekBar.title = `${formatSecondsToMSS(deckEl.currentTime)} / ${formatSecondsToMSS(deckEl.duration)}`;
+    }
+
+    // SMTC位置同期 (2秒間隔)
+    const now = Date.now();
+    if (!deckEl._lastPositionSend || (now - deckEl._lastPositionSend > 2000)) {
+        deckEl._lastPositionSend = now;
+        savePlaybackState();
+        ipcRenderer.send('position-change', {
+            position: deckEl.currentTime || 0,
+            duration: deckEl.duration || 0
+        });
+        if (typeof updateWebMediaSessionPosition === 'function') {
+            updateWebMediaSessionPosition();
+        }
+    }
+};
+
+playbackEngine.onEnded = (deckEl) => {
+    // A~Bループ
+    if (abLoopState.isOpen && abLoopState.end !== null) {
+        const loopStart = (abLoopState.start !== null) ? abLoopState.start : 0;
+        deckEl.currentTime = loopStart;
+        deckEl.play().catch(console.error);
+        return;
+    }
+
+    // 単曲リピート
+    if (loopMode === 'one') {
+        deckEl.currentTime = 0;
+        deckEl.play().catch(console.error);
+        return;
+    }
+
+    // クロスフェード未実行時の次曲遷移
+    if (!playbackEngine.isCrossfading) {
+        if (loopMode === 'all' || shuffleMode || currentSongIndex < playlist.length - 1) {
+            playNext();
+        } else {
+            syncPlaybackUI(false);
+            if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none';
+        }
+    }
+};
+
+playbackEngine.onLoadedMetadata = (deckEl) => {
+    if (pendingRestorePosition !== null && deckEl.duration && isFinite(deckEl.duration)) {
+        deckEl.currentTime = Math.min(pendingRestorePosition, Math.max(0, deckEl.duration - 0.25));
+        pendingRestorePosition = null;
+        savePlaybackState();
+    }
+    if (deckEl.duration && isFinite(deckEl.duration)) {
+        seekBar.title = `${formatSecondsToMSS(deckEl.currentTime)} / ${formatSecondsToMSS(deckEl.duration)}`;
+    }
+    if (abLoopState.isOpen) {
+        if (abLoopState.start === null) {
+            abLoopState.start = 0;
+            if (abLoopStartInput) abLoopStartInput.value = '0:00';
+        }
+        if (abLoopState.end === null || abLoopState.end > deckEl.duration) {
+            abLoopState.end = deckEl.duration;
+            if (abLoopEndInput) abLoopEndInput.value = formatSecondsToMSS(deckEl.duration);
+        }
+    }
+};
+
+playbackEngine.onCrossfadeStart = (nextIndex) => {
+    sendDebugLog(`クロスフェード開始 → index #${nextIndex}`, 'event');
+    sendDebugState();
+};
+
+playbackEngine.onCrossfadeComplete = (nextIndex, deckId) => {
+    currentSongIndex = nextIndex;
+    const nextFile = playlist[nextIndex];
+    currentPlayingFilePath = nextFile;
+
+    updatePlaylistHighlight();
+    updateMainFavoriteButton();
+    loadSongAbLoopForCurrentFile();
+    recordSongPlay(nextFile);
+    savePlaybackState();
+
+    sendDebugLog(`クロスフェード完了 → index #${nextIndex} (Deck ${deckId})`, 'event');
+    sendDebugState();
+
+    ipcRenderer.invoke('get-metadata', nextFile).then((meta) => {
+        if (meta) {
+            applyTrackMetadataToUI(meta, nextFile);
+        }
+    }).catch(() => {});
+};
+
+playbackEngine.onPreloadTrack = (nextIndex, nextUrl) => {
+    sendDebugLog(`次曲プリロード完了 → index #${nextIndex}`, 'event');
+    sendDebugState();
+};
+
+playbackEngine.onTrailingSilenceDetected = (nextIndex, timeLeft) => {
+    sendDebugLog(`末尾無音を検出 (残り ${timeLeft.toFixed(1)}s をカット) → 次曲へ`, 'event');
+    sendDebugState();
+};
+
+playbackEngine.onGaplessSwitch = (nextIndex, deckId) => {
+    currentSongIndex = nextIndex;
+    const nextFile = playlist[nextIndex];
+    currentPlayingFilePath = nextFile;
+
+    updatePlaylistHighlight();
+    updateMainFavoriteButton();
+    loadSongAbLoopForCurrentFile();
+    recordSongPlay(nextFile);
+    savePlaybackState();
+
+    sendDebugLog(`ギャップレス切替完了 → index #${nextIndex} (Deck ${deckId})`, 'event');
+    sendDebugState();
+
+    ipcRenderer.invoke('get-metadata', nextFile).then((meta) => {
+        if (meta) {
+            applyTrackMetadataToUI(meta, nextFile);
+        }
+    }).catch(() => {});
 };
 
 function sendVisualizerData() {
@@ -1747,38 +1674,7 @@ async function loadMusic() {
 }
 
 function applySortToSongs(songs) {
-    if (currentViewedPlaylistId !== 'all' || currentSortMode === 'none') {
-        return [...songs];
-    }
-    if (currentSortMode === 'track') {
-        return [...songs].sort(compareSongsByTrack);
-    }
-    return [...songs].sort((a, b) => {
-        let va = '', vb = '';
-        const ma = metadataCache[a], mb = metadataCache[b];
-        const fileA = a.split(/[\\/]/).pop() || '';
-        const fileB = b.split(/[\\/]/).pop() || '';
-
-        if (currentSortMode === 'title') {
-            va = (ma && ma.title) ? ma.title : fileA;
-            vb = (mb && mb.title) ? mb.title : fileB;
-        } else if (currentSortMode === 'artist') {
-            va = (ma && ma.artist) ? ma.artist : '';
-            vb = (mb && mb.artist) ? mb.artist : '';
-            // アーティスト名が同じ、または未設定の場合は曲名でソート
-            if (va === vb) {
-                va = (ma && ma.title) ? ma.title : fileA;
-                vb = (mb && mb.title) ? mb.title : fileB;
-            }
-        } else if (currentSortMode === 'filename') {
-            va = fileA;
-            vb = fileB;
-        }
-
-        const cmp = va.localeCompare(vb, 'ja', { numeric: true, sensitivity: 'base' });
-        if (cmp !== 0) return cmp;
-        return a.localeCompare(b, 'ja', { numeric: true });
-    });
+    return sortSongsList(songs, currentSortMode, metadataCache, currentViewedPlaylistId);
 }
 
 function renderPlaylist() {
@@ -2050,10 +1946,69 @@ function updatePlaylistHighlight() {
     }
 }
 
+function applyTrackMetadataToUI(meta, file) {
+    if (!meta) return;
+
+    setSongTitleText(meta.title);
+    artistEl.textContent = meta.artist;
+    updateMainFavoriteButton();
+    requestAnimationFrame(updateSongTitleScroll);
+
+    ipcRenderer.send('track-change', {
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        albumArtist: meta.albumArtist || meta.artist || '',
+        trackNumber: meta.trackNumber || 0,
+        albumTrackCount: meta.albumTrackCount || 0,
+        genres: meta.genres || '',
+        picture: meta.picture,
+        duration: audio.duration || meta.duration || 0,
+        isPlaying: isPlaying
+    });
+
+    if (meta.picture) {
+        coverImg.onload = () => {
+            const rgb = getAverageColor(coverImg);
+            const appEl = document.getElementById('app');
+            if (appEl) appEl.style.setProperty('--dominant-color', rgb);
+            try { document.documentElement.style.setProperty('--dominant-color', rgb); } catch (e) { }
+            sendVisualizerColor(rgb);
+        };
+        coverImg.src = meta.picture;
+        coverImg.style.display = 'block';
+        coverPlaceholder.style.display = 'none';
+
+        if (coverImg.complete && coverImg.naturalWidth > 0) {
+            const rgb = getAverageColor(coverImg);
+            const appEl2 = document.getElementById('app');
+            if (appEl2) appEl2.style.setProperty('--dominant-color', rgb);
+            try { document.documentElement.style.setProperty('--dominant-color', rgb); } catch (e) { }
+            sendVisualizerColor(rgb);
+        }
+    } else {
+        coverImg.onload = null;
+        coverImg.src = '';
+        coverImg.style.display = 'none';
+        coverPlaceholder.style.display = 'flex';
+        const appEl3 = document.getElementById('app');
+        if (appEl3) appEl3.style.setProperty('--dominant-color', 'rgb(20, 20, 20)');
+        try { document.documentElement.style.setProperty('--dominant-color', 'rgb(20, 20, 20)'); } catch (e) { }
+        sendVisualizerColor('rgb(20, 20, 20)');
+    }
+
+    updateWebMediaSession(meta);
+}
+
 // RESTORED: Reverted to the simpler, proven image loading logic to ensure reliability.
 async function loadSong(index, autoPlay = null) {
     if (index < 0 || index >= playlist.length) return;
+
+    // 手動での曲変更時は進行中のクロスフェードを即座にキャンセルしてリセット
+    playbackEngine.cancelCrossfade();
+
     const file = playlist[index];
+    currentSongIndex = index;
 
     const shouldPlay = (autoPlay !== null) ? autoPlay : isPlaying;
     isSwitchingTrack = true;
@@ -2108,58 +2063,7 @@ async function loadSong(index, autoPlay = null) {
 
     if (loadId !== currentLoadId) return;
 
-    setSongTitleText(meta.title);
-    artistEl.textContent = meta.artist;
-    updateMainFavoriteButton();
-    requestAnimationFrame(updateSongTitleScroll);
-
-    ipcRenderer.send('track-change', {
-        title: meta.title,
-        artist: meta.artist,
-        album: meta.album,
-        albumArtist: meta.albumArtist || meta.artist || '',
-        trackNumber: meta.trackNumber || 0,
-        albumTrackCount: meta.albumTrackCount || 0,
-        genres: meta.genres || '',
-        picture: meta.picture,
-        duration: audio.duration || meta.duration || 0,
-        isPlaying: isPlaying
-    });
-
-    if (meta.picture) {
-        // Direct assignment pattern that was proven to work in earlier versions.
-        coverImg.onload = () => {
-            const rgb = getAverageColor(coverImg);
-            const appEl = document.getElementById('app');
-            if (appEl) appEl.style.setProperty('--dominant-color', rgb);
-            try { document.documentElement.style.setProperty('--dominant-color', rgb); } catch (e) { }
-            sendVisualizerColor(rgb);
-        };
-        coverImg.src = meta.picture;
-        coverImg.style.display = 'block';
-        coverPlaceholder.style.display = 'none';
-
-        // Immediate fallback check for cached/instant images
-        if (coverImg.complete && coverImg.naturalWidth > 0) {
-            const rgb = getAverageColor(coverImg);
-            const appEl2 = document.getElementById('app');
-            if (appEl2) appEl2.style.setProperty('--dominant-color', rgb);
-            try { document.documentElement.style.setProperty('--dominant-color', rgb); } catch (e) { }
-            sendVisualizerColor(rgb);
-        }
-    } else {
-        coverImg.onload = null;
-        coverImg.src = '';
-        coverImg.style.display = 'none';
-        coverPlaceholder.style.display = 'flex';
-        const appEl3 = document.getElementById('app');
-        if (appEl3) appEl3.style.setProperty('--dominant-color', 'rgb(20, 20, 20)');
-        try { document.documentElement.style.setProperty('--dominant-color', 'rgb(20, 20, 20)'); } catch (e) { }
-        sendVisualizerColor('rgb(20, 20, 20)');
-    }
-
-    // Windows SMTC (GlobalSystemMediaTransportControlsSessionManager) 用に Web MediaSession を同期
-    updateWebMediaSession(meta);
+    applyTrackMetadataToUI(meta, file);
 }
 
 function updateWebMediaSession(meta) {
@@ -2289,86 +2193,6 @@ function playPrev() {
 
 let isSeeking = false;
 let wasPlayingBeforeSeek = false;
-
-audio.onloadedmetadata = () => {
-    if (pendingRestorePosition !== null && audio.duration && isFinite(audio.duration)) {
-        audio.currentTime = Math.min(pendingRestorePosition, Math.max(0, audio.duration - 0.25));
-        pendingRestorePosition = null;
-        savePlaybackState();
-    }
-    if (audio.duration && isFinite(audio.duration)) {
-        seekBar.title = `${formatSecondsToMSS(audio.currentTime)} / ${formatSecondsToMSS(audio.duration)}`;
-    }
-    if (abLoopState.isOpen) {
-        if (abLoopState.start === null) {
-            abLoopState.start = 0;
-            if (abLoopStartInput) abLoopStartInput.value = '0:00';
-        }
-        if (abLoopState.end === null || abLoopState.end > audio.duration) {
-            abLoopState.end = audio.duration;
-            if (abLoopEndInput) abLoopEndInput.value = formatSecondsToMSS(audio.duration);
-        }
-    }
-};
-
-audio.onended = () => {
-    // UIが表示されており、A~Bループ範囲が設定されている場合は終了時もループ
-    if (abLoopState.isOpen && abLoopState.end !== null) {
-        const loopStart = (abLoopState.start !== null) ? abLoopState.start : 0;
-        audio.currentTime = loopStart;
-        audio.play().catch(e => {
-            console.error(e);
-            syncPlaybackUI(false);
-        });
-        return;
-    }
-
-    if (loopMode === 'one') {
-        audio.currentTime = 0;
-        audio.play().catch(e => {
-            console.error(e);
-            syncPlaybackUI(false);
-        });
-    } else if (loopMode === 'all') {
-        playNext();
-    } else {
-        if (shuffleMode || currentSongIndex < playlist.length - 1) {
-            playNext();
-        } else {
-            syncPlaybackUI(false);
-            if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none';
-        }
-    }
-};
-
-audio.ontimeupdate = () => {
-    // UIが出ているときのみ A~B ループする (loopの状態確認は不要)
-    if (abLoopState.isOpen && abLoopState.end !== null) {
-        if (audio.currentTime >= abLoopState.end) {
-            const loopStart = (abLoopState.start !== null) ? abLoopState.start : 0;
-            audio.currentTime = loopStart;
-            return;
-        }
-    }
-
-    if (!isSeeking && audio.duration && isFinite(audio.duration) && audio.duration > 0) {
-        const progress = (audio.currentTime / audio.duration) * 100;
-        seekBar.value = progress || 0;
-        seekBar.style.setProperty('--progress', `${progress || 0}%`);
-        seekBar.title = `${formatSecondsToMSS(audio.currentTime)} / ${formatSecondsToMSS(audio.duration)}`;
-    }
-
-    // Throttle position-change to SMTC (every ~2 seconds during playback)
-    const now = Date.now();
-    if (!audio._lastPositionSend || (now - audio._lastPositionSend > 2000)) {
-        audio._lastPositionSend = now;
-        savePlaybackState();
-        ipcRenderer.send('position-change', {
-            position: audio.currentTime || 0,
-            duration: audio.duration || 0
-        });
-    }
-};
 
 window.addEventListener('beforeunload', savePlaybackState);
 window.addEventListener('pagehide', savePlaybackState);

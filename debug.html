@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'">
+  <title>🛠 Debug Monitor</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f0f13;
+      color: #e0e0e0;
+      font-size: 13px;
+      user-select: none;
+      overflow-x: hidden;
+    }
+
+    /* ─── Title bar ─────────────────────────────────── */
+    .debug__titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #18181f;
+      border-bottom: 1px solid #2a2a38;
+      padding: 8px 12px;
+      -webkit-app-region: drag;
+    }
+    .debug__titlebar-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #aaa;
+      letter-spacing: 0.05em;
+    }
+    .debug__titlebar-badge {
+      font-size: 10px;
+      background: #2a2a38;
+      color: #666;
+      padding: 2px 6px;
+      border-radius: 999px;
+    }
+
+    /* ─── Layout ─────────────────────────────────────── */
+    .debug__body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* ─── Section ────────────────────────────────────── */
+    .debug__section {
+      background: #18181f;
+      border: 1px solid #2a2a38;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .debug__section-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      background: #1e1e28;
+      border-bottom: 1px solid #2a2a38;
+      font-size: 11px;
+      font-weight: 600;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .debug__section-icon { font-size: 13px; }
+
+    /* ─── Status pill ─────────────────────────────────── */
+    .debug__status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid #22222e;
+    }
+    .debug__status-row:last-child { border-bottom: none; }
+    .debug__status-label { color: #aaa; }
+    .debug__status-value {
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .debug__pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .debug__pill--on  { background: #1a3a1a; color: #5cd85c; }
+    .debug__pill--off { background: #3a1a1a; color: #d85c5c; }
+    .debug__pill--active   { background: #1a2a3a; color: #5ca8d8; }
+    .debug__pill--inactive { background: #22222e; color: #666; }
+    .debug__pill--crossfading { background: #2a1a3a; color: #c085e8; animation: pulse 1s ease-in-out infinite; }
+    .debug__pill::before { content: '●'; font-size: 8px; }
+
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+    /* ─── Gain meters ─────────────────────────────────── */
+    .debug__meter-row {
+      display: grid;
+      grid-template-columns: 60px 1fr 42px;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-bottom: 1px solid #22222e;
+    }
+    .debug__meter-row:last-child { border-bottom: none; }
+    .debug__meter-label { font-size: 12px; font-weight: 700; color: #888; }
+    .debug__meter-label--active  { color: #5ca8d8; }
+    .debug__meter-label--inactive{ color: #444; }
+
+    .debug__meter-track {
+      position: relative;
+      height: 8px;
+      background: #25252f;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .debug__meter-fill {
+      position: absolute;
+      top: 0; left: 0;
+      height: 100%;
+      border-radius: 4px;
+      transition: width 0.08s linear, background 0.3s;
+    }
+    .debug__meter-fill--a { background: linear-gradient(90deg, #2d6aba, #5ca8d8); }
+    .debug__meter-fill--b { background: linear-gradient(90deg, #7a3abc, #c085e8); }
+
+    .debug__meter-pct {
+      text-align: right;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: #666;
+      min-width: 36px;
+    }
+
+    /* ─── Log ─────────────────────────────────────────── */
+    .debug__log {
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      font-size: 11px;
+      padding: 8px 10px;
+      max-height: 160px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .debug__log-entry {
+      display: flex;
+      gap: 8px;
+      padding: 2px 0;
+      border-bottom: 1px solid #1c1c24;
+    }
+    .debug__log-entry:last-child { border-bottom: none; }
+    .debug__log-time { color: #444; min-width: 60px; }
+    .debug__log-msg  { color: #c0c0c0; }
+    .debug__log-msg--event   { color: #5cd85c; }
+    .debug__log-msg--warning { color: #d8a05c; }
+    .debug__log-msg--error   { color: #d85c5c; }
+
+    /* ─── Bottom toolbar ──────────────────────────────── */
+    .debug__toolbar {
+      display: flex;
+      gap: 6px;
+      padding: 10px 12px;
+      border-top: 1px solid #2a2a38;
+      background: #18181f;
+    }
+    .debug__btn {
+      flex: 1;
+      padding: 5px 0;
+      border: 1px solid #2a2a38;
+      border-radius: 5px;
+      background: #22222e;
+      color: #aaa;
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .debug__btn:hover { background: #2e2e3e; color: #e0e0e0; }
+    .debug__btn--danger { border-color: #4a1a1a; color: #d85c5c; }
+    .debug__btn--danger:hover { background: #3a1a1a; }
+  </style>
+</head>
+<body>
+
+  <!-- Title bar -->
+  <div class="debug__titlebar">
+    <span class="debug__titlebar-title">🛠 Debug Monitor</span>
+    <span class="debug__titlebar-badge" id="debug-fps">-- fps</span>
+  </div>
+
+  <div class="debug__body">
+
+    <!-- ① Crossfade & Gapless feature status -->
+    <div class="debug__section">
+      <div class="debug__section-header">
+        <span class="debug__section-icon">⚙️</span>
+        機能の有効 / 無効
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">クロスフェード再生</span>
+        <span class="debug__pill debug__pill--off" id="stat-crossfade">OFF</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">フェード時間</span>
+        <span class="debug__status-value" id="stat-crossfade-duration">-- s</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">ギャップレス (末尾無音カット)</span>
+        <span class="debug__pill debug__pill--off" id="stat-gapless">OFF</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">末尾無音検知</span>
+        <span class="debug__status-value" id="stat-silence-detect">待機中</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">フェード状態</span>
+        <span class="debug__pill debug__pill--inactive" id="stat-crossfading">待機中</span>
+      </div>
+    </div>
+
+    <!-- ② Deck power meters -->
+    <div class="debug__section">
+      <div class="debug__section-header">
+        <span class="debug__section-icon">🎚️</span>
+        デッキ ゲイン（パワー）
+      </div>
+      <div class="debug__meter-row">
+        <span class="debug__meter-label debug__meter-label--active" id="label-deck-a">Deck A ▶</span>
+        <div class="debug__meter-track">
+          <div class="debug__meter-fill debug__meter-fill--a" id="meter-a" style="width:100%"></div>
+        </div>
+        <span class="debug__meter-pct" id="pct-a">100%</span>
+      </div>
+      <div class="debug__meter-row">
+        <span class="debug__meter-label debug__meter-label--inactive" id="label-deck-b">Deck B</span>
+        <div class="debug__meter-track">
+          <div class="debug__meter-fill debug__meter-fill--b" id="meter-b" style="width:0%"></div>
+        </div>
+        <span class="debug__meter-pct" id="pct-b">0%</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">アクティブデッキ</span>
+        <span class="debug__status-value" id="stat-active-deck">A</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">次曲プリロード済み index</span>
+        <span class="debug__status-value" id="stat-preloaded">-</span>
+      </div>
+    </div>
+
+    <!-- ③ Track info -->
+    <div class="debug__section">
+      <div class="debug__section-header">
+        <span class="debug__section-icon">🎵</span>
+        再生中トラック情報
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">Deck A src</span>
+        <span class="debug__status-value" id="stat-src-a" style="font-size:10px;color:#666;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">-</span>
+      </div>
+      <div class="debug__status-row">
+        <span class="debug__status-label">Deck B src</span>
+        <span class="debug__status-value" id="stat-src-b" style="font-size:10px;color:#666;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">-</span>
+      </div>
+    </div>
+
+    <!-- ④ Event log -->
+    <div class="debug__section">
+      <div class="debug__section-header">
+        <span class="debug__section-icon">📋</span>
+        イベントログ
+      </div>
+      <div class="debug__log" id="debug-log">
+        <div class="debug__log-entry">
+          <span class="debug__log-time">--:--:--</span>
+          <span class="debug__log-msg">待機中...</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Toolbar -->
+  <div class="debug__toolbar">
+    <button class="debug__btn" id="btn-clear-log">ログをクリア</button>
+    <button class="debug__btn debug__btn--danger" id="btn-close-window">閉じる</button>
+  </div>
+
+  <script src="debug-renderer.js"></script>
+</body>
+</html>

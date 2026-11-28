@@ -399,6 +399,7 @@ function isTaskbarVisible() {
 let mainWindow;
 let visualizerWindow;
 let taskbarProcess = null;
+let taskbarRestartTimer = null;
 let tray = null;
 let savedWindowHeight = 210;
 let contextMenuExpanded = false;
@@ -441,7 +442,7 @@ function createWindow() {
       const handleBuf = mainWindow.getNativeWindowHandle();
       const hwndVal = handleBuf.length >= 8 ? handleBuf.readBigInt64LE(0).toString() : handleBuf.readInt32LE(0).toString();
       sendToTaskbarWidget({ cmd: 'set-main-hwnd', hwnd: hwndVal });
-    } catch (err) {}
+    } catch (err) { }
   }
 
   // Hide to tray instead of closing/minimizing
@@ -527,10 +528,52 @@ function createVisualizerWindow() {
   return visualizerWindow;
 }
 
+function syncStateToTaskbarWidget() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      const handleBuf = mainWindow.getNativeWindowHandle();
+      const hwndVal = handleBuf.length >= 8 ? handleBuf.readBigInt64LE(0).toString() : handleBuf.readInt32LE(0).toString();
+      sendToTaskbarWidget({
+        cmd: 'set-main-hwnd',
+        hwnd: hwndVal
+      });
+    } catch (err) { }
+  }
+
+  if (currentTrackData) {
+    sendToTaskbarWidget({
+      cmd: 'update-track',
+      title: currentTrackData.title || '',
+      artist: currentTrackData.artist || '',
+      album: currentTrackData.album || '',
+      albumArtist: currentTrackData.albumArtist || '',
+      trackNumber: currentTrackData.trackNumber || 0,
+      albumTrackCount: currentTrackData.albumTrackCount || 0,
+      genres: currentTrackData.genres || '',
+      picture: currentTrackData.picture || '',
+      duration: currentTrackData.duration || 0,
+      isPlaying: !!currentTrackData.isPlaying
+    });
+  }
+  if (lastVisualizerColor) {
+    sendToTaskbarWidget({
+      cmd: 'visualizer-color',
+      color: lastVisualizerColor
+    });
+  }
+}
+
 function spawnTaskbarWidget() {
+  if (app.isQuiting) return;
+
   const exePath = path.join(__dirname, 'TaskbarWidget', 'TaskbarWidget.exe');
   if (!fs.existsSync(exePath)) {
     console.warn('[TaskbarWidget] Native binary not found at:', exePath);
+    return;
+  }
+
+  // 既にプロセスが正常に稼働中の場合は再二重起動しない
+  if (taskbarProcess && !taskbarProcess.killed && taskbarProcess.exitCode === null) {
     return;
   }
 
@@ -552,53 +595,46 @@ function spawnTaskbarWidget() {
           if (msg.event === 'taskbar-control') {
             handleTaskbarControl(msg.action);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     });
 
     taskbarProcess.on('exit', (code) => {
       console.log('[TaskbarWidget] Process exited with code:', code);
       taskbarProcess = null;
+
+      // オートヒーリング（自己回復）：アプリ終了時以外に意図せず終了した場合、自動で再起動
+      if (!app.isQuiting) {
+        if (taskbarRestartTimer) clearTimeout(taskbarRestartTimer);
+        taskbarRestartTimer = setTimeout(() => {
+          if (!app.isQuiting) {
+            console.log('[TaskbarWidget] Auto-recovering taskbar widget process...');
+            spawnTaskbarWidget();
+          }
+        }, 1200);
+      }
     });
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      try {
-        const handleBuf = mainWindow.getNativeWindowHandle();
-        const hwndVal = handleBuf.length >= 8 ? handleBuf.readBigInt64LE(0).toString() : handleBuf.readInt32LE(0).toString();
-        sendToTaskbarWidget({
-          cmd: 'set-main-hwnd',
-          hwnd: hwndVal
-        });
-      } catch (err) {}
-    }
+    taskbarProcess.on('error', (err) => {
+      console.error('[TaskbarWidget] Process error:', err);
+    });
 
-    if (currentTrackData) {
-      sendToTaskbarWidget({
-        cmd: 'update-track',
-        title: currentTrackData.title || '',
-        artist: currentTrackData.artist || '',
-        album: currentTrackData.album || '',
-        albumArtist: currentTrackData.albumArtist || '',
-        trackNumber: currentTrackData.trackNumber || 0,
-        albumTrackCount: currentTrackData.albumTrackCount || 0,
-        genres: currentTrackData.genres || '',
-        picture: currentTrackData.picture || '',
-        duration: currentTrackData.duration || 0,
-        isPlaying: !!currentTrackData.isPlaying
-      });
-    }
-    if (lastVisualizerColor) {
-      sendToTaskbarWidget({
-        cmd: 'visualizer-color',
-        color: lastVisualizerColor
-      });
-    }
+    // 起動直後と少し初期化が進んだタイミングで最新状態を同期
+    syncStateToTaskbarWidget();
+    setTimeout(() => syncStateToTaskbarWidget(), 150);
+    setTimeout(() => syncStateToTaskbarWidget(), 600);
   } catch (e) {
     console.error('[TaskbarWidget] Spawn error:', e);
   }
 }
 
 function sendToTaskbarWidget(obj) {
+  if (app.isQuiting) return;
+
+  if (!taskbarProcess || taskbarProcess.killed || taskbarProcess.exitCode !== null) {
+    spawnTaskbarWidget();
+  }
+
   if (taskbarProcess && taskbarProcess.stdin && !taskbarProcess.stdin.destroyed) {
     try {
       taskbarProcess.stdin.write(JSON.stringify(obj) + '\n');
@@ -668,6 +704,106 @@ function toggleVisualizerWindow() {
 
 ipcMain.handle('toggle-visualizer', () => toggleVisualizerWindow());
 
+const PREFERENCES_PATH = path.join(__dirname, 'preferences.json');
+const DEFAULT_PREFERENCES = {
+  crossfade: true,
+  crossfadeDuration: 10.0,
+  gapless: true
+};
+
+function getPreferences() {
+  try {
+    if (fs.existsSync(PREFERENCES_PATH)) {
+      const data = fs.readFileSync(PREFERENCES_PATH, 'utf8');
+      const parsed = JSON.parse(data);
+      return { ...DEFAULT_PREFERENCES, ...parsed };
+    }
+  } catch (e) {
+    console.error('[Preferences] Error reading preferences.json:', e);
+  }
+  return { ...DEFAULT_PREFERENCES };
+}
+
+function updatePreferences(newPartial) {
+  const current = getPreferences();
+  const merged = { ...current, ...newPartial };
+  try {
+    fs.writeFileSync(PREFERENCES_PATH, JSON.stringify(merged, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[Preferences] Error saving preferences.json:', e);
+  }
+  return merged;
+}
+
+let updateTrayMenu = null;
+let debugWindow = null;
+
+function createDebugWindow() {
+  if (debugWindow && !debugWindow.isDestroyed()) {
+    debugWindow.focus();
+    return;
+  }
+  debugWindow = new BrowserWindow({
+    width: 400,
+    height: 680,
+    minWidth: 360,
+    minHeight: 400,
+    title: '🛠 Debug Monitor',
+    frame: false,
+    transparent: false,
+    resizable: true,
+    alwaysOnTop: true,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false
+    }
+  });
+  debugWindow.loadFile(path.join(__dirname, 'debug.html'));
+  // debug-window-opened は debug-window-ready 受信後に送る（タイミング問題回避）
+  debugWindow.on('closed', () => {
+    debugWindow = null;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('debug-window-closed');
+    }
+  });
+}
+
+ipcMain.handle('open-debug-window', () => createDebugWindow());
+ipcMain.on('close-debug-window', () => {
+  if (debugWindow && !debugWindow.isDestroyed()) debugWindow.close();
+});
+
+// renderer.js からのデバッグ状態を debug window に中継
+ipcMain.on('debug-state', (event, state) => {
+  if (debugWindow && !debugWindow.isDestroyed()) {
+    debugWindow.webContents.send('debug-update', state);
+  }
+});
+ipcMain.on('debug-log-entry', (event, msg, type) => {
+  if (debugWindow && !debugWindow.isDestroyed()) {
+    debugWindow.webContents.send('debug-log', msg, type);
+  }
+});
+// debug.html の DOMContentLoaded 後に renderer へ最新 state をリクエスト＋高頻度ループ開始
+ipcMain.on('debug-window-ready', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    // ① 最新 state を即座に要求
+    mainWindow.webContents.send('debug-request-state');
+    // ② 高頻度 RAF ループを開始
+    mainWindow.webContents.send('debug-window-opened');
+  }
+});
+
+ipcMain.handle('get-preferences', () => getPreferences());
+ipcMain.handle('set-preferences', (event, partial) => {
+  const updated = updatePreferences(partial);
+  if (typeof updateTrayMenu === 'function') updateTrayMenu();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('preferences-updated', updated);
+  }
+  return updated;
+});
+
 function createTray() {
   const assetsDir = path.join(__dirname, 'assets');
   const candidates = ['taskicon.png', 'Fav_Icon.svg'];
@@ -700,41 +836,110 @@ function createTray() {
   }
 
   tray = new Tray(trayIcon);
-  const contextMenu = Menu.buildFromTemplate([
-    {
-      label: 'Show', click: () => {
-        if (mainWindow) {
-          mainWindow.show();
-          mainWindow.focus();
-        } else {
-          createWindow();
+
+  updateTrayMenu = () => {
+    if (!tray || tray.isDestroyed()) return;
+    const currentPrefs = getPreferences();
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Show',
+        click: () => {
+          if (mainWindow) {
+            mainWindow.show();
+            mainWindow.focus();
+          } else {
+            createWindow();
+          }
         }
+      },
+      {
+        label: 'Hide',
+        click: () => {
+          if (mainWindow) mainWindow.hide();
+        }
+      },
+      {
+        label: 'Toggle Visualizer',
+        click: () => {
+          toggleVisualizerWindow();
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'クロスフェード再生',
+        type: 'checkbox',
+        checked: Boolean(currentPrefs.crossfade),
+        click: (menuItem) => {
+          const updated = updatePreferences({ crossfade: menuItem.checked });
+          updateTrayMenu();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('preferences-updated', updated);
+          }
+        }
+      },
+      {
+        label: 'ギャップレス再生（末尾無音カット）',
+        type: 'checkbox',
+        checked: Boolean(currentPrefs.gapless),
+        click: (menuItem) => {
+          const updated = updatePreferences({ gapless: menuItem.checked });
+          updateTrayMenu();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('preferences-updated', updated);
+          }
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit',
+        click: () => {
+          app.isQuiting = true;
+          app.quit();
+        }
+      },
+      { type: 'separator' },
+      {
+        label: '🛠 デバッグモニターを開く',
+        click: () => createDebugWindow()
       }
-    },
-    { label: 'Hide', click: () => { if (mainWindow) mainWindow.hide(); } },
-    { label: 'Toggle Visualizer', click: () => { toggleVisualizerWindow(); } },
-    { type: 'separator' },
-    { label: 'Quit', click: () => { app.isQuiting = true; app.quit(); } }
-  ]);
+    ]);
+    tray.setContextMenu(contextMenu);
+  };
+
+  updateTrayMenu();
   tray.setToolTip('MusicPlayer');
-  tray.setContextMenu(contextMenu);
-  tray.on('click', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isVisible() && mainWindow.isFocused()) {
-        mainWindow.hide();
-        if (visualizerWindow && !visualizerWindow.isDestroyed()) {
-          visualizerWindow.hide();
-        }
-      } else {
-        bringMainWindowToFront();
-        if (visualizerWindow && !visualizerWindow.isDestroyed() && visualizerWindow.isVisible()) {
-          visualizerWindow.show();
-        }
+
+// preferences.json の手動編集を監視して自動反映
+try {
+  let watchDebounce = null;
+  fs.watch(PREFERENCES_PATH, () => {
+    clearTimeout(watchDebounce);
+    watchDebounce = setTimeout(() => {
+      const p = getPreferences();
+      if (typeof updateTrayMenu === 'function') updateTrayMenu();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('preferences-updated', p);
+      }
+    }, 150);
+  });
+} catch (e) { }
+tray.on('click', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isVisible() && mainWindow.isFocused()) {
+      mainWindow.hide();
+      if (visualizerWindow && !visualizerWindow.isDestroyed()) {
+        visualizerWindow.hide();
       }
     } else {
-      createWindow();
+      bringMainWindowToFront();
+      if (visualizerWindow && !visualizerWindow.isDestroyed() && visualizerWindow.isVisible()) {
+        visualizerWindow.show();
+      }
     }
-  });
+  } else {
+    createWindow();
+  }
+});
 }
 
 app.whenReady().then(() => {
@@ -753,6 +958,21 @@ app.whenReady().then(() => {
 ipcMain.handle('get-sox-info', () => ({
   available: Boolean(findSox())
 }));
+
+app.on('before-quit', () => {
+  app.isQuiting = true;
+  if (taskbarRestartTimer) {
+    clearTimeout(taskbarRestartTimer);
+    taskbarRestartTimer = null;
+  }
+  if (taskbarProcess) {
+    sendToTaskbarWidget({ cmd: 'quit' });
+    try {
+      taskbarProcess.kill();
+    } catch (e) { }
+    taskbarProcess = null;
+  }
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

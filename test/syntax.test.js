@@ -4,11 +4,16 @@ const path = require('path');
 
 const projectRoot = path.resolve(__dirname, '..');
 const files = [
+    'audio-effects.js',
+    'crossfade-playback-engine.js',
+    'debug-renderer.js',
     'launch.js',
     'locales.js',
     'main.js',
     'renderer.js',
+    'song-sorter.js',
     'taskbar.js',
+    'title-formatter.js',
     'ui-managers.js',
     'visualizer.js'
 ];

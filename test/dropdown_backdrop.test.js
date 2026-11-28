@@ -7,6 +7,8 @@ const cssContent = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf
 assert.ok(cssContent.includes('.dropdown-backdrop'), 'style.css should define .dropdown-backdrop');
 assert.ok(cssContent.includes('z-index: 9998'), 'style.css should set z-index: 9998 on .dropdown-backdrop');
 assert.ok(cssContent.includes('position: fixed'), 'style.css should set position: fixed on .dropdown-backdrop');
+assert.ok(cssContent.includes('.eq-dropdown.compact'), 'style.css should define .eq-dropdown.compact for collapsed playlist view');
+assert.ok(cssContent.includes('overflow-y: auto'), 'style.css should enable scroll via overflow-y: auto for dropdowns');
 
 // Test 2: Verify backdrop creation & close logic behavior in simulated DOM
 let activeDropdownCloser = null;

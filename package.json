@@ -24,7 +24,7 @@
     }
   },
   "scripts": {
-    "test": "node test/syntax.test.js && node test/track_sort.test.js && node test/title_tags.test.js && node test/equalizer.test.js && node test/dropdown_backdrop.test.js",
+    "test": "node test/syntax.test.js && node test/track_sort.test.js && node test/title_tags.test.js && node test/equalizer.test.js && node test/dropdown_backdrop.test.js && node test/bem.test.js && node test/crossfade_preferences.test.js && node test/playback_engine.test.js",
     "start": "node launch.js",
     "build": "electron-builder"
   },

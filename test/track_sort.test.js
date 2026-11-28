@@ -1,78 +1,8 @@
 const assert = require('assert');
-
-// Test the sorting logic extracted from renderer.js
-function getTrackNumber(file, meta) {
-    if (meta && typeof meta.trackNumber === 'number' && meta.trackNumber > 0) {
-        return meta.trackNumber;
-    }
-    const fileName = file.split(/[\\/]/).pop() || '';
-    const match = fileName.match(/^(\d{1,3})[\s._-]/);
-    if (match) {
-        const num = parseInt(match[1], 10);
-        if (!isNaN(num) && num > 0) return num;
-    }
-    return 0;
-}
-
-function getDiskNumber(file, meta) {
-    if (meta && typeof meta.diskNumber === 'number' && meta.diskNumber > 0) {
-        return meta.diskNumber;
-    }
-    const match = file.match(/(?:disc|cd)\s*(\d+)/i);
-    if (match) {
-        const num = parseInt(match[1], 10);
-        if (!isNaN(num) && num > 0) return num;
-    }
-    return 1;
-}
-
-function getAlbumName(file, meta) {
-    if (meta && meta.album && meta.album !== 'Unknown Album') {
-        return meta.album.trim();
-    }
-    return '';
-}
+const { getTrackNumber, getDiskNumber, getAlbumName, compareSongsByTrack, applySortToSongs } = require('../song-sorter');
 
 function createComparer(metadataCache) {
-    return function compareSongsByTrack(a, b) {
-        const ma = metadataCache[a];
-        const mb = metadataCache[b];
-
-        const albumA = getAlbumName(a, ma);
-        const albumB = getAlbumName(b, mb);
-
-        if (albumA && albumB && albumA !== albumB) {
-            const cmpAlbum = albumA.localeCompare(albumB, 'ja', { numeric: true, sensitivity: 'base' });
-            if (cmpAlbum !== 0) return cmpAlbum;
-        } else if (albumA && !albumB) {
-            return -1;
-        } else if (!albumA && albumB) {
-            return 1;
-        }
-
-        const diskA = getDiskNumber(a, ma);
-        const diskB = getDiskNumber(b, mb);
-        if (diskA !== diskB) {
-            return diskA - diskB;
-        }
-
-        const trackA = getTrackNumber(a, ma);
-        const trackB = getTrackNumber(b, mb);
-        if (trackA > 0 && trackB > 0) {
-            if (trackA !== trackB) return trackA - trackB;
-        } else if (trackA > 0 && trackB === 0) {
-            return -1;
-        } else if (trackA === 0 && trackB > 0) {
-            return 1;
-        }
-
-        const titleA = (ma && ma.title) ? ma.title : (a.split(/[\\/]/).pop() || '');
-        const titleB = (mb && mb.title) ? mb.title : (b.split(/[\\/]/).pop() || '');
-        const cmpTitle = titleA.localeCompare(titleB, 'ja', { numeric: true, sensitivity: 'base' });
-        if (cmpTitle !== 0) return cmpTitle;
-
-        return a.localeCompare(b, 'ja', { numeric: true });
-    };
+    return (a, b) => compareSongsByTrack(a, b, metadataCache);
 }
 
 // 1. Basic track number sorting
@@ -126,5 +56,18 @@ function createComparer(metadataCache) {
     assert.deepStrictEqual(list, ['track1.mp3', 'notrack.mp3'], 'Missing track to end failed');
 }
 
-console.log('All track sort tests passed successfully!');
+// 5. Test applySortToSongs
+{
+    const cache = {
+        'songB.mp3': { title: 'Beta', artist: 'Artist 1' },
+        'songA.mp3': { title: 'Alpha', artist: 'Artist 2' }
+    };
+    const songs = ['songB.mp3', 'songA.mp3'];
+    const sortedByTitle = applySortToSongs(songs, 'title', cache, 'all');
+    assert.deepStrictEqual(sortedByTitle, ['songA.mp3', 'songB.mp3'], 'applySortToSongs by title failed');
 
+    const unchanged = applySortToSongs(songs, 'title', cache, 'custom-list');
+    assert.deepStrictEqual(unchanged, ['songB.mp3', 'songA.mp3'], 'applySortToSongs should ignore non-all view');
+}
+
+console.log('All track sort tests passed successfully!');

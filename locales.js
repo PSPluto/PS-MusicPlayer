@@ -39,6 +39,7 @@ const locales = {
         "eq-vocal": "ボーカル",
         "eq-rock": "ロック",
         "eq-pop": "ポップ",
+        "eq-chill": "☕ チル",
         "eq-radio": "ラジオ風",
         "eq-live-stage": "🎸 ライブステージ"
     },
@@ -82,6 +83,7 @@ const locales = {
         "eq-vocal": "Vocal",
         "eq-rock": "Rock",
         "eq-pop": "Pop",
+        "eq-chill": "☕ Chill",
         "eq-radio": "Radio",
         "eq-live-stage": "🎸 Live Stage"
     }

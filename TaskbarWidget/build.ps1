@@ -11,6 +11,10 @@ $sdkUm    = "$sdkBase\Include\$sdkVer\um"          # SystemMediaTransportControl
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $scriptDir
 
+# 実行中の古い TaskbarWidget がバイナリをロックするのを防ぐ
+Get-Process TaskbarWidget -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 200
+
 Write-Host "Building TaskbarWidget.exe (with SMTC) using MSVC 2022..." -ForegroundColor Green
 
 $cmdBlock = @"

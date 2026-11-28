@@ -1,43 +1,5 @@
 const assert = require('assert');
-
-// Test formatPlaylistTitleParts matching the logic in renderer.js
-function formatPlaylistTitleParts(text) {
-    const raw = String(text || '').trim();
-    if (!raw) {
-        return { titleText: '', tagParts: [] };
-    }
-
-    let remaining = raw;
-    const tagParts = [];
-
-    // 丸括弧 ( ... )
-    remaining = remaining.replace(/\s*\(([^)]*)\)/g, (_, inner) => {
-        const part = inner.trim();
-        if (part) tagParts.push(part);
-        return '';
-    });
-
-    // 角括弧 [ ... ]
-    remaining = remaining.replace(/\s*\[([^\]]*)\]/g, (_, inner) => {
-        const part = inner.trim();
-        if (part) tagParts.push(part);
-        return '';
-    });
-
-    // 末尾のダッシュ / ハイフンタグ
-    const dashTagMatch = remaining.match(/^(.*)\s+(?:--|—|–|-)\s+([^-–—\s][\s\S]*?)\s*$/u);
-    if (dashTagMatch) {
-        const titlePart = dashTagMatch[1].trim();
-        const tagPart = dashTagMatch[2].trim();
-        if (titlePart && tagPart) {
-            tagParts.push(tagPart);
-            remaining = titlePart;
-        }
-    }
-
-    const titleText = remaining.trim() || raw;
-    return { titleText, tagParts };
-}
+const { formatPlaylistTitleParts, normalizeSearchFilterQuery, doesSearchQueryMatchTag } = require('../title-formatter');
 
 // 1. Simple title without tags
 {
@@ -90,6 +52,19 @@ function formatPlaylistTitleParts(text) {
     const res = formatPlaylistTitleParts('Non-Stop Music');
     assert.strictEqual(res.titleText, 'Non-Stop Music');
     assert.deepStrictEqual(res.tagParts, []);
+}
+
+// 8. Search query normalization and tag matching
+{
+    assert.strictEqual(normalizeSearchFilterQuery('#ハイレゾ'), 'flac');
+    assert.strictEqual(normalizeSearchFilterQuery('.flac'), 'flac');
+    assert.strictEqual(normalizeSearchFilterQuery('  ROCK  '), 'rock');
+
+    assert.strictEqual(doesSearchQueryMatchTag('Live', 'live'), true);
+    assert.strictEqual(doesSearchQueryMatchTag('Hi-Res', 'hi-res'), true);
+    assert.strictEqual(doesSearchQueryMatchTag('Flac', '#ハイレゾ'), true);
+    assert.strictEqual(doesSearchQueryMatchTag('Pop', 'rock'), false);
+    assert.strictEqual(doesSearchQueryMatchTag('Pop', ''), false);
 }
 
 console.log('All title tag extraction tests passed successfully!');
