@@ -41,6 +41,7 @@ function createFluidTheme() {
     let isReady = false;
     let latestAudioFrame = null;
     let latestAudioPlaying = false;
+    let latestAudioPressure = 0;
     let latestAccentColor = DEFAULT_ACCENT_COLOR;
     let latestArtworkPalette = [];
     let maskFrame = null;
@@ -98,6 +99,7 @@ function createFluidTheme() {
         frame.contentWindow.postMessage({
             type: 'audio-frame',
             frequencyData: latestAudioFrame,
+            pressure: latestAudioPressure,
             isPlaying: latestAudioPlaying,
             accentColor: latestAccentColor
         }, '*');
@@ -152,11 +154,12 @@ function createFluidTheme() {
             latestArtworkPalette = palette;
             sendLatestArtworkPalette();
         },
-        onAudioFrame(frequencyData, context, isPlaying) {
+        onAudioFrame(frequencyData, context, isPlaying, pressure) {
             latestAudioFrame = frequencyData && typeof frequencyData.slice === 'function'
                 ? Array.from(frequencyData)
                 : null;
             if (typeof isPlaying === 'boolean') latestAudioPlaying = isPlaying;
+            if (Number.isFinite(pressure)) latestAudioPressure = pressure;
             sendLatestAudioFrame();
         },
         dispose({ appElement, documentRef }) {
@@ -168,6 +171,7 @@ function createFluidTheme() {
             isReady = false;
             latestAudioFrame = null;
             latestAudioPlaying = false;
+            latestAudioPressure = 0;
             latestArtworkPalette = [];
             maskFrame = null;
             messageHandler = null;
@@ -263,8 +267,8 @@ class ThemeManager {
         return true;
     }
 
-    updateAudioFrame(frequencyData, isPlaying) {
-        this.activeTheme.onAudioFrame?.(frequencyData, this.context, isPlaying);
+    updateAudioFrame(frequencyData, isPlaying, pressure) {
+        this.activeTheme.onAudioFrame?.(frequencyData, this.context, isPlaying, pressure);
     }
 }
 

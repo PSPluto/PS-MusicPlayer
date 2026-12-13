@@ -33,6 +33,8 @@ let config = {
     DYE_RESOLUTION: 512,
     CAPTURE_RESOLUTION: 512,
     SIMULATION_SPEED: 0.5,
+    MIN_SIMULATION_SPEED: 0.35,
+    MAX_SIMULATION_SPEED: 1,
     DENSITY_DISSIPATION: 0.55,
     VELOCITY_DISSIPATION: 0.14,
     FADE_OUT_DENSITY_DISSIPATION: 12,
@@ -81,6 +83,7 @@ let splatStack = [];
 let artworkPalette = [];
 let audioPointers = [];
 let audioPlaybackActive = false;
+let smoothedAudioEnergy = 0;
 let fadeOutRemaining = 0;
 pointers.push(new pointerPrototype());
 
@@ -1657,7 +1660,7 @@ function updateAccentHue (color) {
     audioHue = wrap(hue / 6, 0, 1);
 }
 
-function applyAudioFrame (frequencyData, isPlaying) {
+function applyAudioFrame (frequencyData, isPlaying, pressure) {
     if (!frequencyData || typeof frequencyData.length !== 'number') return;
 
     if (typeof isPlaying === 'boolean') {
@@ -1682,8 +1685,15 @@ function applyAudioFrame (frequencyData, isPlaying) {
     const bass = averageAudioBand(frequencyData, 0, 6);
     const mid = averageAudioBand(frequencyData, 6, 32);
     const treble = averageAudioBand(frequencyData, 32, 90);
-    const energy = bass * 0.55 + mid * 0.3 + treble * 0.15;
-    const activity = Math.max(energy, 0.012);
+    const spectralEnergy = bass * 0.55 + mid * 0.3 + treble * 0.15;
+    const pressureLevel = Number.isFinite(pressure)
+        ? Math.min(1, Math.max(0, pressure * 4))
+        : spectralEnergy;
+    const smoothing = pressureLevel > smoothedAudioEnergy ? 0.35 : 0.12;
+    smoothedAudioEnergy += (pressureLevel - smoothedAudioEnergy) * smoothing;
+    const activity = Math.max(smoothedAudioEnergy, 0.012);
+    config.SIMULATION_SPEED = config.MIN_SIMULATION_SPEED
+        + smoothedAudioEnergy * (config.MAX_SIMULATION_SPEED - config.MIN_SIMULATION_SPEED);
 
     audioPhase += (1 / 30) * (0.65 + activity * 0.5);
     const hasArtworkPalette = artworkPalette.length > 0;
@@ -1738,7 +1748,7 @@ function applyAudioFrame (frequencyData, isPlaying) {
         pointer.moved = Math.abs(pointer.deltaX) > 0 || Math.abs(pointer.deltaY) > 0;
     }
 
-    config.SPLAT_FORCE = (48 + energy * 190) * 50;
+    config.SPLAT_FORCE = (48 + smoothedAudioEnergy * 190) * 50;
     config.SPLAT_RADIUS = 0.1 + bass * 0.25;
     config.CURL = 5 + mid * 6;
     pointer.moved = Math.abs(pointer.deltaX) > 0 || Math.abs(pointer.deltaY) > 0;
@@ -1749,7 +1759,7 @@ window.addEventListener('message', event => {
     if (event.data.type === 'audio-frame') {
         if (typeof event.data.accentColor === 'string')
             updateAccentHue(event.data.accentColor);
-        applyAudioFrame(event.data.frequencyData, event.data.isPlaying);
+        applyAudioFrame(event.data.frequencyData, event.data.isPlaying, event.data.pressure);
     } else if (event.data.type === 'artwork-palette') {
         setArtworkPalette(event.data.palette);
     } else if (event.data.type === 'accent-color' && typeof event.data.color === 'string') {

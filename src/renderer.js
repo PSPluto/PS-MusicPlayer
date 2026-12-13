@@ -1287,13 +1287,13 @@ updateLoopUI();
 const volumeBar = document.getElementById('volume-bar');
 
 const analyser = audioCtx.createAnalyser();
+analyser.fftSize = 256;
 const visualizerData = new Uint8Array(analyser.frequencyBinCount);
+const audioPressureData = new Float32Array(analyser.fftSize);
 let currentAudioUsesSox = false;
 const soxInfoPromise = ipcRenderer.invoke('get-sox-info')
     .then(info => Boolean(info && info.available))
     .catch(() => false);
-
-analyser.fftSize = 256;
 
 // AudioEffectsManager は playbackEngine のマスター入力ノードに接続
 const audioEffects = new AudioEffectsManager(audioCtx, playbackEngine.getMasterInputNode(), analyser);
@@ -1546,7 +1546,12 @@ playbackEngine.onGaplessSwitch = (nextIndex, deckId) => {
 
 function sendVisualizerData() {
     analyser.getByteFrequencyData(visualizerData);
-    themeManager.updateAudioFrame(visualizerData, isPlaying);
+    analyser.getFloatTimeDomainData(audioPressureData);
+    let pressureSquaredSum = 0;
+    for (let index = 0; index < audioPressureData.length; index++)
+        pressureSquaredSum += audioPressureData[index] * audioPressureData[index];
+    const audioPressure = Math.sqrt(pressureSquaredSum / audioPressureData.length);
+    themeManager.updateAudioFrame(visualizerData, isPlaying, audioPressure);
     ipcRenderer.send('visualizer-data', Array.from(visualizerData));
 }
 
