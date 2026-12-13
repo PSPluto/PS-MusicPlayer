@@ -1,0 +1,7 @@
+WebGL fluid simulation adapted from PavelDoGreat/WebGL-Fluid-Simulation.
+Source: https://github.com/PavelDoGreat/WebGL-Fluid-Simulation
+Pinned source commit: a2d292931f19d9b3b9f564e23e6c32729d2121c3
+License: MIT; see LICENSE.
+
+The demo UI and analytics were removed. The simulation is rendered transparently
+and receives audio-frequency data from the MusicPlayer host window.

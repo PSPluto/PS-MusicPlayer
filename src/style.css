@@ -27,7 +27,7 @@
 /* ==========================================================================
    1. Properties & Global Reset
    ========================================================================== */
-@property --dominant-color {
+@property --theme-accent-color {
   syntax: '<color>';
   initial-value: rgb(20, 20, 20);
   inherits: true;
@@ -64,6 +64,11 @@ html {
   -webkit-user-drag: none;
 }
 
+:root {
+  --theme-accent-color: rgb(20, 20, 20);
+  --theme-artwork-image: none;
+}
+
 /* Global rule to prevent image selection/dragging */
 img {
   -webkit-user-drag: none;
@@ -86,13 +91,13 @@ img {
   height: calc(100% - 26px);
   margin: 10px 8px 8px 8px;
   display: flex;
-  --dominant-color: rgb(20, 20, 20);
+  --theme-accent-color: rgb(20, 20, 20);
   --gradient-height: 210px;
   --gradient-pos-y: 0px;
   flex-direction: column;
   background: transparent;
   gap: 12px;
-  transition: --dominant-color 1.5s ease,
+  transition: --theme-accent-color 1.5s ease,
     --gradient-height 0.3s cubic-bezier(0.25, 1, 0.5, 1),
     --gradient-pos-y 0.3s cubic-bezier(0.25, 1, 0.5, 1);
   -webkit-app-region: drag;
@@ -120,7 +125,7 @@ img {
 .island {
   background-image: linear-gradient(
     120deg,
-    color-mix(in srgb, var(--dominant-color), transparent 45%) 0%,
+    color-mix(in srgb, var(--theme-accent-color), transparent 45%) 0%,
     rgba(0, 0, 0, 0.4) 100%
   );
   background-attachment: fixed;
@@ -131,6 +136,63 @@ img {
   border-radius: 12px;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
   position: relative;
+}
+
+.fluid-simulation-frame {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  width: 364px;
+  height: 534px;
+  border: 0;
+  pointer-events: none;
+  background: transparent;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+}
+
+#app[data-theme="fluid"] {
+  position: relative;
+  isolation: isolate;
+}
+
+#app[data-theme="artwork-blur"] .island {
+  isolation: isolate;
+  background-image: linear-gradient(
+    120deg,
+    rgba(18, 18, 22, 0.48),
+    rgba(0, 0, 0, 0.56)
+  );
+  background-attachment: scroll;
+}
+
+#app[data-theme="artwork-blur"] .island::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-image: var(--theme-artwork-image);
+  background-position: center;
+  background-size: cover;
+  filter: blur(14px) saturate(125%);
+  transform: scale(1.12);
+  opacity: 0.82;
+  pointer-events: none;
+}
+
+#app[data-theme="fluid"] .island {
+  background-image: linear-gradient(
+    120deg,
+    rgba(12, 14, 30, 0.3),
+    rgba(5, 8, 20, 0.42)
+  );
+  background-attachment: scroll;
+  backdrop-filter: blur(3px) saturate(135%);
 }
 
 /* Island Modifiers */
@@ -654,19 +716,29 @@ img {
 .controls-row__volume {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 0;
-  width: auto;
+  flex: 0 0 40px;
+  width: 40px;
   overflow: hidden;
+  transition: flex-basis 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   -webkit-app-region: no-drag;
+}
+
+.volume-wrapper.open,
+.controls-row__volume--open {
+  flex-basis: 120px;
+  width: 120px;
 }
 
 #volume-bar,
 .controls-row__volume-bar {
   width: 0;
+  min-width: 0;
+  flex: 0 0 0;
   opacity: 0;
   visibility: hidden;
-  flex-shrink: 0;
-  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+  transition: flex-basis 0.3s cubic-bezier(0.4, 0, 0.2, 1),
     opacity 0.2s,
     margin-left 0.3s,
     visibility 0s 0.3s;
@@ -679,11 +751,13 @@ img {
 .volume-wrapper.open #volume-bar,
 .controls-row__volume--open .controls-row__volume-bar {
   width: 70px;
+  min-width: 70px;
+  flex-basis: 70px;
   opacity: 1;
   visibility: visible;
   margin-left: 10px;
   pointer-events: auto;
-  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+  transition: flex-basis 0.3s cubic-bezier(0.4, 0, 0.2, 1),
     opacity 0.2s,
     margin-left 0.3s,
     visibility 0s 0s;
@@ -1050,13 +1124,13 @@ img {
 .playlist__item--playing {
   background-color: color-mix(
     in srgb,
-    var(--dominant-color) 30%,
+    var(--theme-accent-color) 30%,
     rgba(255, 255, 255, 0.18) 0%
   );
   box-shadow: inset 0 0 0 0.75px
     color-mix(
       in srgb,
-      var(--dominant-color) 60%,
+      var(--theme-accent-color) 60%,
       rgba(255, 255, 255, 0.24) 30%
     );
   font-weight: 600;
@@ -1221,7 +1295,7 @@ img {
   z-index: 9999;
   background-image: linear-gradient(
     240deg,
-    color-mix(in srgb, var(--dominant-color) 40%, rgba(255, 255, 255, 0.08) 70%),
+    color-mix(in srgb, var(--theme-accent-color) 40%, rgba(255, 255, 255, 0.08) 70%),
     rgba(0, 0, 0, 0.0)
   );
   background-color: rgba(0, 0, 0, 0.38);

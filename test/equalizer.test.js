@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { EQUALIZER_PRESETS, EQ_BANDS, buildSaturationCurve, buildHallImpulse, AudioEffectsManager } = require('../audio-effects');
+const { EQUALIZER_PRESETS, EQ_BANDS, buildSaturationCurve, buildHallImpulse, AudioEffectsManager } = require('../src/audio-effects');
 
 // Test 1: Preset structure and band count
 assert.strictEqual(EQ_BANDS.length, 5, 'EQ should have 5 frequency bands');

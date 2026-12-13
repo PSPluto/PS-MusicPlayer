@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>テーマ設定</title>
+  <link rel="stylesheet" href="theme-settings.css">
+</head>
+<body>
+  <main class="settings">
+    <h1>テーマ設定</h1>
+    <form id="theme-form">
+      <label class="settings__field" for="theme-select">
+        <span>テーマ</span>
+        <select id="theme-select" name="theme">
+          <option value="classic">現行テーマ</option>
+          <option value="artwork-blur">ジャケット画像をぼかす</option>
+          <option value="custom-color">カスタムカラー</option>
+          <option value="fluid">音楽連動の流体</option>
+        </select>
+      </label>
+      <label id="color-field" class="settings__field" for="theme-color">
+        <span>テーマカラー</span>
+        <input id="theme-color" name="themeColor" type="color" value="#6c63ff">
+      </label>
+      <p id="theme-description" class="settings__description" aria-live="polite"></p>
+      <p id="settings-error" class="settings__error" role="alert"></p>
+      <div class="settings__actions">
+        <button id="cancel-button" class="settings__button settings__button--secondary" type="button">閉じる</button>
+        <button class="settings__button" type="submit">適用</button>
+      </div>
+    </form>
+  </main>
+  <script src="theme-settings.js"></script>
+</body>
+</html>

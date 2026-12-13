@@ -53,20 +53,20 @@ for (let i = 0; i < 128; i++) {
 }
 
 // 3. Verify main.js contains tray menu item for crossfade and preferences IPC
-const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
 assert.ok(mainJs.includes('クロスフェード再生'), 'main.js should have a tray item for クロスフェード再生');
 assert.ok(mainJs.includes('get-preferences'), 'main.js should handle get-preferences IPC');
 assert.ok(mainJs.includes('set-preferences'), 'main.js should handle set-preferences IPC');
 assert.ok(mainJs.includes('preferences-updated'), 'main.js should broadcast preferences-updated');
 
 // 4. Verify index.html contains dual deck audio elements
-const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
 assert.ok(indexHtml.includes('id="audio-player"'), 'index.html must have primary audio element');
 assert.ok(indexHtml.includes('id="audio-player-b"'), 'index.html must have secondary audio-player-b for overlap crossfade');
 
 // 5. Verify renderer.js and crossfade-playback-engine.js use dual deck and crossfade transition
-const rendererJs = fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8');
-const engineJs = fs.readFileSync(path.join(__dirname, '..', 'crossfade-playback-engine.js'), 'utf8');
+const rendererJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer.js'), 'utf8');
+const engineJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'crossfade-playback-engine.js'), 'utf8');
 
 assert.ok(rendererJs.includes('audio-player-b'), 'renderer.js must reference audio-player-b');
 assert.ok(rendererJs.includes('playbackEngine'), 'renderer.js must integrate playbackEngine');

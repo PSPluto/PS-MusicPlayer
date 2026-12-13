@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { formatPlaylistTitleParts, normalizeSearchFilterQuery, doesSearchQueryMatchTag } = require('../title-formatter');
+const { formatPlaylistTitleParts, normalizeSearchFilterQuery, doesSearchQueryMatchTag } = require('../src/title-formatter');
 
 // 1. Simple title without tags
 {

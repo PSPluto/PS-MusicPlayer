@@ -5,6 +5,13 @@ const { ContextMenuManager, DialogManager } = require('./ui-managers');
 const { SORT_MODES, getTrackNumber, getDiskNumber, getAlbumName, compareSongsByTrack: compareSongsByTrackModule, applySortToSongs: sortSongsList } = require('./song-sorter');
 const { normalizeSearchFilterQuery, doesSearchQueryMatchTag: matchTagWithQuery, formatPlaylistTitleParts } = require('./title-formatter');
 const { AudioEffectsManager, EQUALIZER_PRESETS, EQ_BANDS } = require('./audio-effects');
+const { ThemeManager } = require('./theme-manager');
+const { extractArtworkPalette } = require('./artwork-palette');
+
+const themeManager = new ThemeManager({
+    rootElement: document.documentElement,
+    appElement: document.getElementById('app')
+});
 
 function getAudioFileUrl(filePath) {
     if (!filePath) return '';
@@ -1304,7 +1311,11 @@ applyEqualizerPreset(currentEqualizerPreset);
 
 // preferences.json の読み込みとリアルタイム同期
 ipcRenderer.invoke('get-preferences').then((prefs) => {
-    if (prefs) playbackEngine.setPreferences(prefs);
+    if (prefs) {
+        playbackEngine.setPreferences(prefs);
+        themeManager.setCustomColor(prefs.themeColor);
+        themeManager.setTheme(prefs.theme);
+    }
     sendDebugState();
 }).catch(() => {});
 
@@ -1343,6 +1354,8 @@ setInterval(sendDebugState, 100);
 ipcRenderer.on('preferences-updated', (event, updated) => {
     if (updated) {
         playbackEngine.setPreferences(updated);
+        themeManager.setCustomColor(updated.themeColor);
+        themeManager.setTheme(updated.theme);
         sendDebugState();
     }
 });
@@ -1533,6 +1546,7 @@ playbackEngine.onGaplessSwitch = (nextIndex, deckId) => {
 
 function sendVisualizerData() {
     analyser.getByteFrequencyData(visualizerData);
+    themeManager.updateAudioFrame(visualizerData, isPlaying);
     ipcRenderer.send('visualizer-data', Array.from(visualizerData));
 }
 
@@ -1967,12 +1981,12 @@ function applyTrackMetadataToUI(meta, file) {
         isPlaying: isPlaying
     });
 
+    themeManager.setArtwork(meta.picture);
     if (meta.picture) {
         coverImg.onload = () => {
             const rgb = getAverageColor(coverImg);
-            const appEl = document.getElementById('app');
-            if (appEl) appEl.style.setProperty('--dominant-color', rgb);
-            try { document.documentElement.style.setProperty('--dominant-color', rgb); } catch (e) { }
+            themeManager.setAccentColor(rgb);
+            themeManager.setArtworkPalette(extractArtworkPalette(coverImg, document));
             sendVisualizerColor(rgb);
         };
         coverImg.src = meta.picture;
@@ -1981,9 +1995,8 @@ function applyTrackMetadataToUI(meta, file) {
 
         if (coverImg.complete && coverImg.naturalWidth > 0) {
             const rgb = getAverageColor(coverImg);
-            const appEl2 = document.getElementById('app');
-            if (appEl2) appEl2.style.setProperty('--dominant-color', rgb);
-            try { document.documentElement.style.setProperty('--dominant-color', rgb); } catch (e) { }
+            themeManager.setAccentColor(rgb);
+            themeManager.setArtworkPalette(extractArtworkPalette(coverImg, document));
             sendVisualizerColor(rgb);
         }
     } else {
@@ -1991,9 +2004,8 @@ function applyTrackMetadataToUI(meta, file) {
         coverImg.src = '';
         coverImg.style.display = 'none';
         coverPlaceholder.style.display = 'flex';
-        const appEl3 = document.getElementById('app');
-        if (appEl3) appEl3.style.setProperty('--dominant-color', 'rgb(20, 20, 20)');
-        try { document.documentElement.style.setProperty('--dominant-color', 'rgb(20, 20, 20)'); } catch (e) { }
+        themeManager.setAccentColor('rgb(20, 20, 20)');
+        themeManager.setArtworkPalette([]);
         sendVisualizerColor('rgb(20, 20, 20)');
     }
 

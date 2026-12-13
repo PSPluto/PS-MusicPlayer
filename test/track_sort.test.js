@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { getTrackNumber, getDiskNumber, getAlbumName, compareSongsByTrack, applySortToSongs } = require('../song-sorter');
+const { getTrackNumber, getDiskNumber, getAlbumName, compareSongsByTrack, applySortToSongs } = require('../src/song-sorter');
 
 function createComparer(metadataCache) {
     return (a, b) => compareSongsByTrack(a, b, metadataCache);

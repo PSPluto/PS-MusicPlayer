@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const { spawn, execFile, execFileSync } = require('child_process');
 const mm = require('music-metadata');
+const { DEFAULT_THEME_ID, DEFAULT_CUSTOM_COLOR, THEME_IDS } = require('./theme-manager');
+
+const APP_ROOT = path.resolve(__dirname, '..');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -301,7 +304,7 @@ function getTaskbarRect() {
   }
 }
 
-const trayLocatorExePath = path.join(__dirname, 'TrayLocator', 'bin', 'Release', 'net10.0-windows', 'TrayLocator.exe');
+const trayLocatorExePath = path.join(APP_ROOT, 'TrayLocator', 'bin', 'Release', 'net10.0-windows', 'TrayLocator.exe');
 
 let lastTaskbarX = null;
 let lastTaskbarY = null;
@@ -398,6 +401,7 @@ function isTaskbarVisible() {
 
 let mainWindow;
 let visualizerWindow;
+let isMainWindowAlwaysOnTop = false;
 let taskbarProcess = null;
 let taskbarRestartTimer = null;
 let tray = null;
@@ -566,7 +570,7 @@ function syncStateToTaskbarWidget() {
 function spawnTaskbarWidget() {
   if (app.isQuiting) return;
 
-  const exePath = path.join(__dirname, 'TaskbarWidget', 'TaskbarWidget.exe');
+  const exePath = path.join(APP_ROOT, 'TaskbarWidget', 'TaskbarWidget.exe');
   if (!fs.existsSync(exePath)) {
     console.warn('[TaskbarWidget] Native binary not found at:', exePath);
     return;
@@ -653,12 +657,12 @@ function bringMainWindowToFront() {
     mainWindow.restore();
   }
   mainWindow.show();
-  mainWindow.setAlwaysOnTop(true);
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.focus();
   mainWindow.moveTop();
   setTimeout(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.setAlwaysOnTop(false);
+      mainWindow.setAlwaysOnTop(isMainWindowAlwaysOnTop, 'screen-saver');
     }
   }, 120);
 }
@@ -704,29 +708,41 @@ function toggleVisualizerWindow() {
 
 ipcMain.handle('toggle-visualizer', () => toggleVisualizerWindow());
 
-const PREFERENCES_PATH = path.join(__dirname, 'preferences.json');
+const PREFERENCES_PATH = path.join(APP_ROOT, 'preferences.json');
 const DEFAULT_PREFERENCES = {
   crossfade: true,
   crossfadeDuration: 10.0,
-  gapless: true
+  gapless: true,
+  theme: DEFAULT_THEME_ID,
+  themeColor: DEFAULT_CUSTOM_COLOR
 };
+
+function normalizePreferences(preferences) {
+  const normalized = { ...DEFAULT_PREFERENCES, ...preferences };
+  if (!THEME_IDS.includes(normalized.theme)) {
+    normalized.theme = DEFAULT_THEME_ID;
+  }
+  if (typeof normalized.themeColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(normalized.themeColor)) {
+    normalized.themeColor = DEFAULT_CUSTOM_COLOR;
+  }
+  return normalized;
+}
 
 function getPreferences() {
   try {
     if (fs.existsSync(PREFERENCES_PATH)) {
       const data = fs.readFileSync(PREFERENCES_PATH, 'utf8');
       const parsed = JSON.parse(data);
-      return { ...DEFAULT_PREFERENCES, ...parsed };
+      return normalizePreferences(parsed);
     }
   } catch (e) {
     console.error('[Preferences] Error reading preferences.json:', e);
   }
-  return { ...DEFAULT_PREFERENCES };
+  return normalizePreferences({});
 }
 
 function updatePreferences(newPartial) {
-  const current = getPreferences();
-  const merged = { ...current, ...newPartial };
+  const merged = normalizePreferences({ ...getPreferences(), ...newPartial });
   try {
     fs.writeFileSync(PREFERENCES_PATH, JSON.stringify(merged, null, 2), 'utf8');
   } catch (e) {
@@ -735,8 +751,18 @@ function updatePreferences(newPartial) {
   return merged;
 }
 
+function updatePreferencesAndNotify(partial) {
+  const updated = updatePreferences(partial);
+  if (typeof updateTrayMenu === 'function') updateTrayMenu();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('preferences-updated', updated);
+  }
+  return updated;
+}
+
 let updateTrayMenu = null;
 let debugWindow = null;
+let themeSettingsWindow = null;
 
 function createDebugWindow() {
   if (debugWindow && !debugWindow.isDestroyed()) {
@@ -768,6 +794,35 @@ function createDebugWindow() {
   });
 }
 
+function createThemeSettingsWindow() {
+  if (themeSettingsWindow && !themeSettingsWindow.isDestroyed()) {
+    themeSettingsWindow.focus();
+    return;
+  }
+
+  themeSettingsWindow = new BrowserWindow({
+    width: 380,
+    height: 360,
+    resizable: false,
+    title: 'テーマ設定',
+    autoHideMenuBar: true,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false
+    }
+  });
+  themeSettingsWindow.loadFile(path.join(__dirname, 'theme-settings.html'));
+  themeSettingsWindow.on('closed', () => {
+    themeSettingsWindow = null;
+  });
+}
+
+ipcMain.on('close-theme-settings', () => {
+  if (themeSettingsWindow && !themeSettingsWindow.isDestroyed()) {
+    themeSettingsWindow.close();
+  }
+});
+
 ipcMain.handle('open-debug-window', () => createDebugWindow());
 ipcMain.on('close-debug-window', () => {
   if (debugWindow && !debugWindow.isDestroyed()) debugWindow.close();
@@ -796,12 +851,7 @@ ipcMain.on('debug-window-ready', () => {
 
 ipcMain.handle('get-preferences', () => getPreferences());
 ipcMain.handle('set-preferences', (event, partial) => {
-  const updated = updatePreferences(partial);
-  if (typeof updateTrayMenu === 'function') updateTrayMenu();
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('preferences-updated', updated);
-  }
-  return updated;
+  return updatePreferencesAndNotify(partial);
 });
 
 function createTray() {
@@ -845,8 +895,7 @@ function createTray() {
         label: 'Show',
         click: () => {
           if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
+            bringMainWindowToFront();
           } else {
             createWindow();
           }
@@ -866,28 +915,68 @@ function createTray() {
       },
       { type: 'separator' },
       {
-        label: 'クロスフェード再生',
-        type: 'checkbox',
-        checked: Boolean(currentPrefs.crossfade),
-        click: (menuItem) => {
-          const updated = updatePreferences({ crossfade: menuItem.checked });
-          updateTrayMenu();
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('preferences-updated', updated);
+        label: '設定',
+        submenu: [
+          {
+            label: 'クロスフェード再生',
+            type: 'checkbox',
+            checked: Boolean(currentPrefs.crossfade),
+            click: (menuItem) => {
+              const updated = updatePreferences({ crossfade: menuItem.checked });
+              updateTrayMenu();
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('preferences-updated', updated);
+              }
+            }
+          },
+          {
+            label: 'ギャップレス再生（末尾無音カット）',
+            type: 'checkbox',
+            checked: Boolean(currentPrefs.gapless),
+            click: (menuItem) => {
+              const updated = updatePreferences({ gapless: menuItem.checked });
+              updateTrayMenu();
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('preferences-updated', updated);
+              }
+            }
+          },
+          { type: 'separator' },
+          {
+            label: 'テーマ',
+            submenu: [
+              {
+                label: '現行テーマ',
+                type: 'radio',
+                checked: currentPrefs.theme === 'classic',
+                click: () => updatePreferencesAndNotify({ theme: 'classic' })
+              },
+              {
+                label: 'ジャケット画像をぼかす',
+                type: 'radio',
+                checked: currentPrefs.theme === 'artwork-blur',
+                click: () => updatePreferencesAndNotify({ theme: 'artwork-blur' })
+              },
+              {
+                label: 'カスタムカラー',
+                type: 'radio',
+                checked: currentPrefs.theme === 'custom-color',
+                click: () => updatePreferencesAndNotify({ theme: 'custom-color' })
+              },
+              {
+                label: '音楽連動の流体',
+                type: 'radio',
+                checked: currentPrefs.theme === 'fluid',
+                click: () => updatePreferencesAndNotify({ theme: 'fluid' })
+              },
+              { type: 'separator' },
+              {
+                label: 'テーマと色を設定…',
+                click: () => createThemeSettingsWindow()
+              }
+            ]
           }
-        }
-      },
-      {
-        label: 'ギャップレス再生（末尾無音カット）',
-        type: 'checkbox',
-        checked: Boolean(currentPrefs.gapless),
-        click: (menuItem) => {
-          const updated = updatePreferences({ gapless: menuItem.checked });
-          updateTrayMenu();
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('preferences-updated', updated);
-          }
-        }
+        ]
       },
       { type: 'separator' },
       {
@@ -1173,7 +1262,11 @@ ipcMain.handle('collapse-after-context-menu', () => {
 });
 
 ipcMain.on('set-always-on-top', (event, value) => {
-  mainWindow.setAlwaysOnTop(value, 'screen-saver');
+  if (typeof value !== 'boolean') return;
+  isMainWindowAlwaysOnTop = value;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setAlwaysOnTop(isMainWindowAlwaysOnTop, 'screen-saver');
+  }
 });
 
 ipcMain.on('visualizer-data', (event, data) => {

@@ -1,5 +1,7 @@
 {
   "crossfade": true,
   "crossfadeDuration": 10,
-  "gapless": true
+  "gapless": true,
+  "theme": "fluid",
+  "themeColor": "#ffffff"
 }

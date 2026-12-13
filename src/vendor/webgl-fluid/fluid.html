@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    html,
+    body,
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+    }
+
+    canvas {
+      pointer-events: none;
+      width: 364px;
+      height: 534px;
+    }
+  </style>
+</head>
+<body>
+  <canvas></canvas>
+  <script>
+    (() => {
+      const canvas = document.querySelector('canvas');
+      const gl = canvas.getContext('webgl2', { alpha: true })
+        || canvas.getContext('webgl', { alpha: true })
+        || canvas.getContext('experimental-webgl', { alpha: true });
+
+      if (!gl) {
+        window.parent.postMessage({
+          type: 'fluid-error',
+          message: 'WebGL is not available'
+        }, '*');
+      } else {
+        const simulation = document.createElement('script');
+        simulation.src = 'fluid-simulation.js';
+        simulation.onerror = () => {
+          window.parent.postMessage({
+            type: 'fluid-error',
+            message: 'The fluid simulation script could not be loaded'
+          }, '*');
+        };
+        document.body.appendChild(simulation);
+      }
+    })();
+  </script>
+</body>
+</html>

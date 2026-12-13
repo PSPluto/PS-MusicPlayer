@@ -1,5 +1,5 @@
 const assert = require('assert');
-const CrossfadePlaybackEngine = require('../crossfade-playback-engine');
+const CrossfadePlaybackEngine = require('../src/crossfade-playback-engine');
 
 class FakeAudioElement {
     constructor() {

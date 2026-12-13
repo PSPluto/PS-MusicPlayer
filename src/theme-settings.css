@@ -1,0 +1,84 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: #17171b;
+  color: #f5f5f7;
+  font: 14px "Segoe UI", sans-serif;
+}
+
+.settings {
+  padding: 26px;
+}
+
+.settings h1 {
+  margin: 0 0 24px;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.settings__field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 18px;
+}
+
+.settings__field[hidden] {
+  display: none;
+}
+
+.settings__field select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+  background: #24242a;
+  color: inherit;
+}
+
+.settings__field input[type="color"] {
+  width: 52px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+  background: #24242a;
+}
+
+.settings__description {
+  min-height: 40px;
+  margin: 8px 0 16px;
+  color: #b6b6c0;
+  line-height: 1.5;
+}
+
+.settings__error {
+  min-height: 18px;
+  margin: 0 0 10px;
+  color: #ff8b8b;
+}
+
+.settings__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.settings__button {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #6c63ff;
+  color: #fff;
+  cursor: pointer;
+}
+
+.settings__button--secondary {
+  background: #35353d;
+}

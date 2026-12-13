@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 // Test 1: Check style.css contains .dropdown-backdrop with required overlay styles
-const cssContent = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+const cssContent = fs.readFileSync(path.join(__dirname, '..', 'src', 'style.css'), 'utf-8');
 assert.ok(cssContent.includes('.dropdown-backdrop'), 'style.css should define .dropdown-backdrop');
 assert.ok(cssContent.includes('z-index: 9998'), 'style.css should set z-index: 9998 on .dropdown-backdrop');
 assert.ok(cssContent.includes('position: fixed'), 'style.css should set position: fixed on .dropdown-backdrop');

@@ -69,16 +69,20 @@ static std::wstring GetAssetsPath(const std::wstring &filename) {
   size_t pos = path.find_last_of(L"\\/");
   if (pos != std::wstring::npos) {
     std::wstring dir = path.substr(0, pos);
-    // ../assets/bitmap/ を試行 (標準のビルドレイアウト)
-    std::wstring p1 = dir + L"\\..\\assets\\bitmap\\" + filename;
-    if (GetFileAttributesW(p1.c_str()) != INVALID_FILE_ATTRIBUTES)
-      return p1;
-    // 同じフォルダ内の assets/bitmap/ を試行
-    std::wstring p2 = dir + L"\\assets\\bitmap\\" + filename;
-    if (GetFileAttributesW(p2.c_str()) != INVALID_FILE_ATTRIBUTES)
-      return p2;
+    const std::wstring candidates[] = {
+        dir + L"\\..\\src\\assets\\bitmap\\" + filename,
+        dir + L"\\..\\assets\\bitmap\\" + filename,
+        dir + L"\\assets\\bitmap\\" + filename,
+    };
+    for (const auto &candidate : candidates) {
+      DWORD attributes = GetFileAttributesW(candidate.c_str());
+      if (attributes != INVALID_FILE_ATTRIBUTES &&
+          !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return candidate;
+    }
+    return candidates[0];
   }
-  return L"assets\\bitmap\\" + filename;
+  return L"src\\assets\\bitmap\\" + filename;
 }
 
 TaskbarRenderer::TaskbarRenderer() {

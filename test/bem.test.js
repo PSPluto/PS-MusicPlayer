@@ -2,8 +2,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const cssPath = path.join(__dirname, '..', 'style.css');
-const htmlPath = path.join(__dirname, '..', 'index.html');
+const cssPath = path.join(__dirname, '..', 'src', 'style.css');
+const htmlPath = path.join(__dirname, '..', 'src', 'index.html');
 
 const cssContent = fs.readFileSync(cssPath, 'utf-8');
 const htmlContent = fs.readFileSync(htmlPath, 'utf-8');
