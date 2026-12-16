@@ -144,7 +144,7 @@ img {
   top: 0;
   left: 0;
   z-index: 0;
-  width: 364px;
+  width: 664px;
   height: 534px;
   border: 0;
   pointer-events: none;
@@ -278,6 +278,7 @@ img {
 .info,
 .mini-player__info {
   flex-grow: 1;
+  min-width: 0;
   overflow: visible;
   display: flex;
   flex-direction: column;
@@ -461,7 +462,8 @@ img {
 #seek-bar,
 #volume-bar,
 .progress-container__seek-bar,
-.controls-row__volume-bar {
+.controls-row__volume-bar,
+.audio-effects-control__range {
   -webkit-appearance: none;
   background: linear-gradient(
     to right,
@@ -483,7 +485,8 @@ img {
 #seek-bar::-webkit-slider-thumb,
 #volume-bar::-webkit-slider-thumb,
 .progress-container__seek-bar::-webkit-slider-thumb,
-.controls-row__volume-bar::-webkit-slider-thumb {
+.controls-row__volume-bar::-webkit-slider-thumb,
+.audio-effects-control__range::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 8px;
   height: 8px;
@@ -685,6 +688,7 @@ img {
 .playlist-expand,
 .controls-row__expand {
   flex-grow: 1;
+  min-width: 0;
   padding: 0 15px;
   display: flex;
   justify-content: center;
@@ -698,9 +702,24 @@ img {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* width: 100%;
+  min-width: 0; */
   font-size: 12px;
   font-weight: 500;
   -webkit-app-region: no-drag;
+}
+
+.expand-btn span,
+.controls-row__expand-inner span {
+  flex: 1 1 0;
+  /* min-width: 0; */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#text-expand {
+  min-width: 0;
 }
 
 /* Element: External Button Icon Container */
@@ -766,6 +785,140 @@ img {
 .volume-wrapper.open #volume-bar::-webkit-slider-thumb,
 .controls-row__volume--open .controls-row__volume-bar::-webkit-slider-thumb {
   pointer-events: auto;
+}
+
+.audio-effects-details {
+  display: inline-flex;
+  -webkit-app-region: no-drag;
+}
+
+.audio-effects-details.active {
+  opacity: 1;
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.7));
+}
+
+.audio-effects-panel {
+  position: fixed;
+  z-index: 9997;
+  left: 388px;
+  top: 10px;
+  width: 280px;
+  padding: 12px 14px;
+  background-size: 100% 100%;
+  opacity: 0;
+  transform: translateX(-8px) scale(0.98);
+  transform-origin: left center;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-app-region: no-drag;
+}
+
+.audio-effects-panel.open {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
+}
+
+.equalizer-panel__list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+}
+
+.equalizer-panel__list .eq-dropdown-item {
+  padding: 5px 10px;
+}
+
+.equalizer-panel__separator {
+  height: 1px;
+  margin: 3px 8px;
+  background: rgba(255, 255, 255, 0.12);
+  flex: 0 0 auto;
+}
+
+.equalizer-panel__check {
+  display: inline-block;
+  width: 16px;
+  flex: 0 0 16px;
+  color: #fff;
+  text-align: center;
+}
+
+.audio-effects-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.audio-effects-panel__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.audio-effects-panel__close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.audio-effects-preset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+}
+
+.audio-effects-preset select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.24);
+  color: #fff;
+  font: inherit;
+}
+
+.audio-effects-preset option {
+  background: #202020;
+  color: #fff;
+}
+
+.audio-effects-control {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 36px;
+  font-size: 11px;
+}
+
+.audio-effects-control__label {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.audio-effects-control__value {
+  color: rgba(255, 255, 255, 0.58);
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-effects-control__range {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
 }
 
 #img-expand,

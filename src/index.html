@@ -26,7 +26,10 @@
         <div class="artist-row mini-player__artist-row">
           <div id="song-artist" class="mini-player__artist-name">-</div>
           <div class="artist-actions mini-player__artist-actions">
-            <button id="main-equalizer-btn" class="main-equalizer-btn mini-player__btn mini-player__btn--equalizer" title="イコライザープリセット">
+            <button id="audio-effects-details" class="audio-effects-details mini-player__btn mini-player__btn--audio-effects" type="button" aria-label="詳細" aria-controls="audio-effects-panel" aria-expanded="false">
+              <img src="assets/tune_24dp_FFFFFF_FILL1_wght400_GRAD0_opsz24.svg" alt="">
+            </button>
+            <button id="main-equalizer-btn" class="main-equalizer-btn mini-player__btn mini-player__btn--equalizer" title="イコライザープリセット" aria-controls="equalizer-panel" aria-expanded="false">
               <img id="main-equalizer-img" src="assets/graphic_eq.svg" alt="Equalizer">
             </button>
             <button id="main-favorite-btn" class="main-favorite-btn mini-player__btn mini-player__btn--favorite" title="お気に入りに追加" style="display: none;">
@@ -97,6 +100,55 @@
         </div>
         <ul id="playlist-ul" class="playlist__list"></ul>
     </div>
+    <section id="audio-effects-panel" class="island audio-effects-panel" aria-label="Audio effects" aria-hidden="true">
+        <header class="audio-effects-panel__header">
+            <h2 class="audio-effects-panel__title" data-i18n="audio-effects-title">オーディオエフェクト</h2>
+            <button id="audio-effects-close" class="audio-effects-panel__close" type="button" aria-label="Close">×</button>
+        </header>
+        <label class="audio-effects-preset">
+            <span data-i18n="audio-effects-preset-label">プリセット</span>
+            <select id="audio-effects-preset">
+                <option value="flat" data-i18n="audio-effects-preset-flat">フラット</option>
+                <option value="bass" data-i18n="audio-effects-preset-bass">低音強調</option>
+                <option value="vocal" data-i18n="audio-effects-preset-vocal">ボーカル</option>
+                <option value="spacious" data-i18n="audio-effects-preset-spacious">広がり</option>
+                <option value="warm" data-i18n="audio-effects-preset-warm">ウォーム</option>
+                <option value="custom" data-i18n="audio-effects-preset-custom">カスタム</option>
+            </select>
+        </label>
+        <label class="audio-effects-control">
+            <span class="audio-effects-control__label" data-i18n="audio-effects-low">低音</span>
+            <output id="audio-effects-low-value" class="audio-effects-control__value">0 dB</output>
+            <input id="audio-effects-low" class="audio-effects-control__range" type="range" min="-12" max="12" step="1" value="0">
+        </label>
+        <label class="audio-effects-control">
+            <span class="audio-effects-control__label" data-i18n="audio-effects-reverb">リバーブ</span>
+            <output id="audio-effects-reverb-value" class="audio-effects-control__value">0%</output>
+            <input id="audio-effects-reverb" class="audio-effects-control__range" type="range" min="0" max="100" step="1" value="0">
+        </label>
+        <label class="audio-effects-control">
+            <span class="audio-effects-control__label" data-i18n="audio-effects-high">高音</span>
+            <output id="audio-effects-high-value" class="audio-effects-control__value">0 dB</output>
+            <input id="audio-effects-high" class="audio-effects-control__range" type="range" min="-12" max="12" step="1" value="0">
+        </label>
+        <label class="audio-effects-control">
+            <span class="audio-effects-control__label" data-i18n="audio-effects-stereo">ステレオ幅</span>
+            <output id="audio-effects-stereo-value" class="audio-effects-control__value">100%</output>
+            <input id="audio-effects-stereo" class="audio-effects-control__range" type="range" min="0" max="200" step="5" value="100">
+        </label>
+        <label class="audio-effects-control">
+            <span class="audio-effects-control__label" data-i18n="audio-effects-compressor">コンプレッサー</span>
+            <output id="audio-effects-compressor-value" class="audio-effects-control__value">0%</output>
+            <input id="audio-effects-compressor" class="audio-effects-control__range" type="range" min="0" max="100" step="1" value="0">
+        </label>
+    </section>
+    <section id="equalizer-panel" class="island audio-effects-panel equalizer-panel" aria-label="Equalizer presets" aria-hidden="true">
+        <header class="audio-effects-panel__header">
+            <h2 class="audio-effects-panel__title" data-i18n="equalizer-preset">イコライザープリセット</h2>
+            <button id="equalizer-panel-close" class="audio-effects-panel__close" type="button" aria-label="Close">×</button>
+        </header>
+        <div id="equalizer-preset-list" class="equalizer-panel__list"></div>
+    </section>
   </div>
   
   <audio id="audio-player"></audio>

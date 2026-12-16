@@ -27,7 +27,7 @@ SOFTWARE.
 const canvas = document.getElementsByTagName('canvas')[0];
 
 let config = {
-    CANVAS_WIDTH: 728,
+    CANVAS_WIDTH: 1328,
     CANVAS_HEIGHT: 1068,
     SIM_RESOLUTION: 96,
     DYE_RESOLUTION: 512,

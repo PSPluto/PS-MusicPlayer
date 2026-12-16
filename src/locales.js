@@ -41,7 +41,21 @@ const locales = {
         "eq-pop": "ポップ",
         "eq-chill": "☕ チル",
         "eq-radio": "ラジオ風",
-        "eq-live-stage": "🎸 ライブステージ"
+        "eq-live-stage": "🎸 ライブステージ",
+        "audio-effects-details": "詳細",
+        "audio-effects-title": "オーディオエフェクト",
+        "audio-effects-low": "低音",
+        "audio-effects-reverb": "リバーブ",
+        "audio-effects-high": "高音",
+        "audio-effects-stereo": "ステレオ幅",
+        "audio-effects-compressor": "コンプレッサー",
+        "audio-effects-preset-label": "プリセット",
+        "audio-effects-preset-flat": "フラット",
+        "audio-effects-preset-bass": "低音強調",
+        "audio-effects-preset-vocal": "ボーカル",
+        "audio-effects-preset-spacious": "広がり",
+        "audio-effects-preset-warm": "ウォーム",
+        "audio-effects-preset-custom": "カスタム"
     },
     en: {
         "song-title-default": "Please select a song",
@@ -85,7 +99,21 @@ const locales = {
         "eq-pop": "Pop",
         "eq-chill": "☕ Chill",
         "eq-radio": "Radio",
-        "eq-live-stage": "🎸 Live Stage"
+        "eq-live-stage": "🎸 Live Stage",
+        "audio-effects-details": "Details",
+        "audio-effects-title": "Audio Effects",
+        "audio-effects-low": "Low frequencies",
+        "audio-effects-reverb": "Reverb",
+        "audio-effects-high": "High frequencies",
+        "audio-effects-stereo": "Stereo width",
+        "audio-effects-compressor": "Compressor",
+        "audio-effects-preset-label": "Preset",
+        "audio-effects-preset-flat": "Flat",
+        "audio-effects-preset-bass": "Bass boost",
+        "audio-effects-preset-vocal": "Vocal",
+        "audio-effects-preset-spacious": "Spacious",
+        "audio-effects-preset-warm": "Warm",
+        "audio-effects-preset-custom": "Custom"
     }
 };
 
@@ -137,6 +165,20 @@ function applyTranslations() {
     
     setElTitle('btn-pin', 'pin-title');
     setElTitle('btn-volume', 'volume-title');
+    setElTitle('audio-effects-details', 'audio-effects-details');
+    const audioEffectsDetails = document.getElementById('audio-effects-details');
+    if (audioEffectsDetails) audioEffectsDetails.setAttribute('aria-label', t('audio-effects-details'));
+    const audioEffectsPanel = document.getElementById('audio-effects-panel');
+    if (audioEffectsPanel) audioEffectsPanel.setAttribute('aria-label', t('audio-effects-title'));
+    const audioEffectsClose = document.getElementById('audio-effects-close');
+    if (audioEffectsClose) audioEffectsClose.setAttribute('aria-label', currentLang === 'ja' ? '閉じる' : 'Close');
+    const equalizerPanelClose = document.getElementById('equalizer-panel-close');
+    if (equalizerPanelClose) equalizerPanelClose.setAttribute('aria-label', currentLang === 'ja' ? '閉じる' : 'Close');
+    const equalizerPanel = document.getElementById('equalizer-panel');
+    if (equalizerPanel) equalizerPanel.setAttribute('aria-label', t('equalizer-preset'));
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+        el.textContent = t(el.dataset.i18n);
+    });
     
     const isExpanded = document.getElementById('playlist-container') && document.getElementById('playlist-container').classList.contains('expanded');
     setElText('text-expand', isExpanded ? 'playlist-hide' : 'playlist-expand');

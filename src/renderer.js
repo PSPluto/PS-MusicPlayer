@@ -4,7 +4,7 @@ const { pathToFileURL } = require('url');
 const { ContextMenuManager, DialogManager } = require('./ui-managers');
 const { SORT_MODES, getTrackNumber, getDiskNumber, getAlbumName, compareSongsByTrack: compareSongsByTrackModule, applySortToSongs: sortSongsList } = require('./song-sorter');
 const { normalizeSearchFilterQuery, doesSearchQueryMatchTag: matchTagWithQuery, formatPlaylistTitleParts } = require('./title-formatter');
-const { AudioEffectsManager, EQUALIZER_PRESETS, EQ_BANDS } = require('./audio-effects');
+const { AudioEffectsManager, EQUALIZER_PRESETS, AUDIO_EFFECT_PRESETS, EQ_BANDS } = require('./audio-effects');
 const { ThemeManager } = require('./theme-manager');
 const { extractArtworkPalette } = require('./artwork-palette');
 
@@ -887,116 +887,6 @@ function updateEqualizerButtonUI() {
     mainEqualizerBtn.classList.toggle('active', currentEqualizerPreset !== 'flat');
 }
 
-function showEqualizerDropdown() {
-    const existing = document.getElementById('equalizer-dropdown');
-    if (existing) {
-        closeActiveDropdown();
-        return;
-    }
-
-    if (!mainEqualizerBtn) return;
-    closeActiveDropdown();
-
-    const dropdown = document.createElement('div');
-    dropdown.id = 'equalizer-dropdown';
-    dropdown.className = 'eq-dropdown';
-
-    const closeDropdown = () => {
-        if (dropdown.parentNode) dropdown.remove();
-    };
-
-    const closeBackdrop = createDropdownBackdrop(closeDropdown);
-
-    Object.values(EQUALIZER_PRESETS).forEach(({ key, labelKey, fx }) => {
-        // Add separator before FX presets
-        if (fx && dropdown.children.length > 0) {
-            const sep = document.createElement('div');
-            sep.style.height = '1px';
-            sep.style.background = 'rgba(255, 255, 255, 0.1)';
-            sep.style.margin = '4px 8px';
-            dropdown.appendChild(sep);
-        }
-
-        const item = document.createElement('div');
-        const isActive = (currentEqualizerPreset === key);
-        item.className = 'eq-dropdown-item' + (isActive ? ' active' : '');
-
-        const checkSpan = document.createElement('span');
-        checkSpan.textContent = isActive ? '✓' : '';
-        checkSpan.style.width = '16px';
-        checkSpan.style.display = 'inline-block';
-        checkSpan.style.textAlign = 'center';
-        checkSpan.style.flexShrink = '0';
-        checkSpan.style.color = '#ffffff';
-
-        const labelSpan = document.createElement('span');
-        labelSpan.textContent = t(labelKey);
-        labelSpan.style.color = '#ffffff';
-
-        item.appendChild(checkSpan);
-        item.appendChild(labelSpan);
-
-        item.onclick = (e) => {
-            e.stopPropagation();
-            if (typeof applyEqualizerPreset === 'function') {
-                applyEqualizerPreset(key);
-            }
-            closeBackdrop();
-        };
-
-        dropdown.appendChild(item);
-    });
-
-    // Prevent clicks inside dropdown from bubbling to backdrop
-    dropdown.onpointerdown = (e) => e.stopPropagation();
-    dropdown.onclick = (e) => e.stopPropagation();
-
-    const isCollapsed = !isExpanded;
-    if (isCollapsed) {
-        dropdown.classList.add('compact');
-    }
-
-    const rect = mainEqualizerBtn.getBoundingClientRect();
-    const top = rect.bottom + 6;
-    dropdown.style.top = top + 'px';
-    dropdown.style.left = (rect.left - 40) + 'px';
-
-    if (isCollapsed) {
-        // シャドウ(約14px)およびウィンドウ下端からのマージンを考慮して見切れを防止
-        const shadowBottomMargin = 26;
-        const availableHeight = Math.max(50, window.innerHeight - top - shadowBottomMargin);
-        dropdown.style.maxHeight = availableHeight + 'px';
-    }
-
-    document.body.appendChild(dropdown);
-
-    requestAnimationFrame(() => {
-        const shadowSideMargin = 16;
-        let left = rect.right - dropdown.offsetWidth;
-        if (left + dropdown.offsetWidth > window.innerWidth - shadowSideMargin) {
-            left = window.innerWidth - dropdown.offsetWidth - shadowSideMargin;
-        }
-        if (left < shadowSideMargin) {
-            left = shadowSideMargin;
-        }
-        dropdown.style.left = left + 'px';
-
-        if (isCollapsed) {
-            const activeItem = dropdown.querySelector('.eq-dropdown-item.active');
-            if (activeItem) {
-                activeItem.scrollIntoView({ block: 'nearest' });
-            }
-        }
-    });
-}
-
-if (mainEqualizerBtn) {
-    mainEqualizerBtn.onclick = (e) => {
-        e.stopPropagation();
-        showEqualizerDropdown();
-    };
-}
-
 const progressContainer = document.getElementById('progress-container');
 const abLoopPanel = document.getElementById('ab-loop-panel');
 const abLoopStartInput = document.getElementById('ab-loop-start');
@@ -1298,6 +1188,197 @@ const soxInfoPromise = ipcRenderer.invoke('get-sox-info')
 // AudioEffectsManager は playbackEngine のマスター入力ノードに接続
 const audioEffects = new AudioEffectsManager(audioCtx, playbackEngine.getMasterInputNode(), analyser);
 
+const audioEffectsControls = [
+    { id: 'low', storageKey: 'lowFrequency', setter: 'setLowFrequencyGain', unit: 'dB', defaultValue: 0, min: -12, max: 12 },
+    { id: 'reverb', storageKey: 'reverb', setter: 'setReverb', unit: '%', defaultValue: 0, min: 0, max: 100 },
+    { id: 'high', storageKey: 'highFrequency', setter: 'setHighFrequencyGain', unit: 'dB', defaultValue: 0, min: -12, max: 12 },
+    { id: 'stereo', storageKey: 'stereoWidth', setter: 'setStereoWidth', unit: '%', defaultValue: 100, min: 0, max: 200 },
+    { id: 'compressor', storageKey: 'compressor', setter: 'setCompressor', unit: '%', defaultValue: 0, min: 0, max: 100 },
+];
+const audioEffectsPanel = document.getElementById('audio-effects-panel');
+const audioEffectsDetailsButton = document.getElementById('audio-effects-details');
+const audioEffectsPresetSelect = document.getElementById('audio-effects-preset');
+const equalizerPanel = document.getElementById('equalizer-panel');
+const equalizerPresetList = document.getElementById('equalizer-preset-list');
+const equalizerPanelClose = document.getElementById('equalizer-panel-close');
+let audioEffectsPanelOpen = false;
+let equalizerPanelOpen = false;
+
+function setAudioEffectsPanelOpen(isOpen) {
+    audioEffectsPanelOpen = isOpen;
+    audioEffectsPanel.classList.toggle('open', isOpen);
+    audioEffectsPanel.setAttribute('aria-hidden', String(!isOpen));
+    audioEffectsDetailsButton.classList.toggle('active', isOpen);
+    audioEffectsDetailsButton.setAttribute('aria-expanded', String(isOpen));
+}
+
+function setEqualizerPanelOpen(isOpen) {
+    equalizerPanelOpen = isOpen;
+    equalizerPanel.classList.toggle('open', isOpen);
+    equalizerPanel.setAttribute('aria-hidden', String(!isOpen));
+    mainEqualizerBtn.setAttribute('aria-expanded', String(isOpen));
+}
+
+function updateEqualizerPresetMenu() {
+    equalizerPresetList.querySelectorAll('[data-preset]').forEach((item) => {
+        const isActive = item.dataset.preset === currentEqualizerPreset;
+        item.classList.toggle('active', isActive);
+        item.querySelector('.equalizer-panel__check').textContent = isActive ? '✓' : '';
+    });
+}
+
+function renderEqualizerPresetMenu() {
+    equalizerPresetList.replaceChildren();
+    Object.values(EQUALIZER_PRESETS).forEach(({ key, labelKey, fx }) => {
+        if (fx && equalizerPresetList.childElementCount > 0) {
+            const separator = document.createElement('div');
+            separator.className = 'equalizer-panel__separator';
+            equalizerPresetList.appendChild(separator);
+        }
+
+        const item = document.createElement('div');
+        item.className = 'eq-dropdown-item';
+        item.dataset.preset = key;
+        item.setAttribute('role', 'button');
+        item.tabIndex = 0;
+
+        const check = document.createElement('span');
+        check.className = 'equalizer-panel__check';
+        item.appendChild(check);
+
+        const label = document.createElement('span');
+        label.dataset.i18n = labelKey;
+        label.textContent = t(labelKey);
+        item.appendChild(label);
+
+        item.addEventListener('click', () => {
+            applyEqualizerPreset(key);
+            closeSideMenu();
+        });
+        item.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                item.click();
+            }
+        });
+        equalizerPresetList.appendChild(item);
+    });
+    updateEqualizerPresetMenu();
+}
+
+renderEqualizerPresetMenu();
+
+function renderAudioEffectControl(control, value) {
+    const range = document.getElementById(`audio-effects-${control.id}`);
+    const output = document.getElementById(`audio-effects-${control.id}-value`);
+    const clampedValue = Math.max(control.min, Math.min(control.max, Number(value)));
+    range.value = String(clampedValue);
+    range.style.setProperty('--progress', `${((clampedValue - control.min) / (control.max - control.min)) * 100}%`);
+    output.value = `${clampedValue} ${control.unit}`;
+    output.textContent = `${clampedValue} ${control.unit}`;
+    audioEffects[control.setter](clampedValue);
+}
+
+function saveAudioEffectsSettings() {
+    const settings = { preset: audioEffectsPresetSelect.value };
+    audioEffectsControls.forEach((control) => {
+        settings[control.storageKey] = Number(document.getElementById(`audio-effects-${control.id}`).value);
+    });
+    try {
+        localStorage.setItem('player_audioEffects', JSON.stringify(settings));
+    } catch (error) {
+        console.warn('Could not save audio effect settings:', error);
+    }
+}
+
+let storedAudioEffects = {};
+try {
+    const stored = localStorage.getItem('player_audioEffects');
+    if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            storedAudioEffects = parsed;
+        }
+    }
+} catch (error) {
+    console.warn('Could not read audio effect settings:', error);
+}
+audioEffectsControls.forEach((control) => {
+    const range = document.getElementById(`audio-effects-${control.id}`);
+    const storedValue = storedAudioEffects[control.storageKey];
+    const initialValue = Number.isFinite(storedValue) ? storedValue : control.defaultValue;
+    renderAudioEffectControl(control, initialValue);
+    range.addEventListener('input', () => {
+        renderAudioEffectControl(control, Number(range.value));
+        audioEffectsPresetSelect.value = 'custom';
+        saveAudioEffectsSettings();
+    });
+});
+
+const savedAudioEffectsPreset = storedAudioEffects.preset;
+const hasStoredAudioEffectValues = audioEffectsControls.some((control) =>
+    Number.isFinite(storedAudioEffects[control.storageKey])
+);
+const initialAudioEffectsPreset = Object.prototype.hasOwnProperty.call(AUDIO_EFFECT_PRESETS, savedAudioEffectsPreset)
+    ? savedAudioEffectsPreset
+    : (hasStoredAudioEffectValues ? 'custom' : 'flat');
+audioEffectsPresetSelect.value = initialAudioEffectsPreset;
+if (initialAudioEffectsPreset !== 'custom') {
+    const presetSettings = AUDIO_EFFECT_PRESETS[initialAudioEffectsPreset].settings;
+    audioEffectsControls.forEach((control) => {
+        renderAudioEffectControl(control, presetSettings[control.storageKey]);
+    });
+}
+audioEffectsPresetSelect.addEventListener('change', () => {
+    const preset = AUDIO_EFFECT_PRESETS[audioEffectsPresetSelect.value];
+    if (preset) {
+        audioEffectsControls.forEach((control) => {
+            renderAudioEffectControl(control, preset.settings[control.storageKey]);
+        });
+    }
+    saveAudioEffectsSettings();
+});
+
+async function closeSideMenu() {
+    if (!audioEffectsPanelOpen && !equalizerPanelOpen) return;
+    setAudioEffectsPanelOpen(false);
+    setEqualizerPanelOpen(false);
+    await ipcRenderer.invoke('collapse-after-audio-effects');
+}
+
+async function openSideMenu(panel) {
+    closeActiveDropdown();
+    hideContextMenu();
+    const panelElement = panel === 'effects' ? audioEffectsPanel : equalizerPanel;
+    await ipcRenderer.invoke('expand-for-audio-effects', panelElement.offsetHeight + 20);
+    setAudioEffectsPanelOpen(panel === 'effects');
+    setEqualizerPanelOpen(panel === 'equalizer');
+}
+
+audioEffectsDetailsButton.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    if (audioEffectsPanelOpen) {
+        await closeSideMenu();
+        return;
+    }
+    await openSideMenu('effects');
+});
+document.getElementById('audio-effects-close').addEventListener('click', closeSideMenu);
+
+equalizerPanelClose.addEventListener('click', closeSideMenu);
+mainEqualizerBtn.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    if (equalizerPanelOpen) {
+        await closeSideMenu();
+        return;
+    }
+    await openSideMenu('equalizer');
+});
+
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && (audioEffectsPanelOpen || equalizerPanelOpen)) closeSideMenu();
+});
+
 function applyEqualizerPreset(presetKey) {
     const preset = audioEffects.applyPreset(presetKey);
     currentEqualizerPreset = preset.key;
@@ -1305,6 +1386,7 @@ function applyEqualizerPreset(presetKey) {
         localStorage.setItem('player_equalizerPreset', preset.key);
     } catch (e) {}
     updateEqualizerButtonUI();
+    updateEqualizerPresetMenu();
 }
 
 applyEqualizerPreset(currentEqualizerPreset);

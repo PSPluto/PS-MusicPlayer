@@ -15,8 +15,8 @@ const fluidHtml = fs.readFileSync(
     'utf8'
 );
 assert.ok(
-    /canvas\s*\{[^}]*width:\s*364px;[^}]*height:\s*534px;/s.test(fluidHtml),
-    'Fluid canvas CSS dimensions must stay fixed when the window resizes'
+    /canvas\s*\{[^}]*width:\s*664px;[^}]*height:\s*534px;/s.test(fluidHtml),
+    'Fluid canvas must cover the expanded audio effects menu'
 );
 const fluidBootstrap = fluidHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
 const fluidSimulation = fs.readFileSync(
@@ -27,6 +27,7 @@ assert.ok(
     fluidSimulation.indexOf('let config =') < fluidSimulation.indexOf('resizeCanvas();'),
     'Fluid canvas sizing must run after its fixed-size config is initialized'
 );
+assert.ok(/CANVAS_WIDTH:\s*1328/.test(fluidSimulation), 'Fluid drawing resolution must match its expanded CSS width');
 assert.doesNotThrow(() => new vm.Script(`${fluidBootstrap}\n${fluidSimulation}`));
 
 const artworkPixels = new Uint8ClampedArray(40 * 40 * 4);
@@ -135,12 +136,27 @@ fluidApp.prepend = (element) => {
 fluidApp.querySelectorAll = () => [
     { getBoundingClientRect: () => ({ left: 110, top: 70, width: 80, height: 40 }) },
     { getBoundingClientRect: () => ({ left: 120, top: 120, width: 100, height: 50 }) },
-    { getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) }
+    { getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) },
+    { getBoundingClientRect: () => ({ left: 480, top: 60, width: 280, height: 240 }) },
+    {
+        computedOpacity: '0',
+        getAttribute() { return null; },
+        getBoundingClientRect: () => ({ left: 480, top: 60, width: 280, height: 360 })
+    },
+    {
+        getAttribute(name) { return name === 'aria-hidden' ? 'true' : null; },
+        getBoundingClientRect: () => ({ left: 480, top: 60, width: 280, height: 420 })
+    }
 ];
 fluidApp.getBoundingClientRect = () => ({ left: 100, top: 50, width: 200, height: 300 });
 const view = {
-    getComputedStyle() {
-        return { display: 'block', visibility: 'visible', borderTopLeftRadius: '12px' };
+    getComputedStyle(element) {
+        return {
+            display: 'block',
+            visibility: 'visible',
+            opacity: element.computedOpacity || '1',
+            borderTopLeftRadius: '12px'
+        };
     },
     requestAnimationFrame(callback) {
         const id = ++nextFrameId;
@@ -162,7 +178,7 @@ const documentRef = {
     createElement() {
         return {
             style: {},
-            clientWidth: 364,
+            clientWidth: 664,
             clientHeight: 534,
             contentWindow: {
                 postMessage(message) {
@@ -184,7 +200,7 @@ fluidManager.setTheme('fluid');
 fluidManager.updateAudioFrame(new Uint8Array(128).fill(255), true, 0.2);
 const fluidFrame = fluidApp.children[0];
 assert.strictEqual(fluidFrame.src, 'vendor/webgl-fluid/fluid.html');
-assert.strictEqual(fluidFrame.style.width, '364px');
+assert.strictEqual(fluidFrame.style.width, '664px');
 assert.strictEqual(fluidFrame.style.height, '534px');
 messageListeners.get('message')({
     source: fluidFrame.contentWindow,
@@ -202,10 +218,11 @@ assert.strictEqual(fluidFrame.style.visibility, 'visible');
 assert.strictEqual(fluidFrame.style.maskMode, 'alpha');
 const maskData = fluidFrame.style.maskImage.match(/^url\("data:image\/svg\+xml,(.*)"\)$/)[1];
 const maskSvg = decodeURIComponent(maskData);
-assert.strictEqual((maskSvg.match(/<rect /g) || []).length, 2);
-assert.ok(maskSvg.includes('width="364" height="534"'));
+assert.strictEqual((maskSvg.match(/<rect /g) || []).length, 3);
+assert.ok(maskSvg.includes('width="664" height="534"'));
 assert.ok(maskSvg.includes('x="10.0" y="20.0"'));
 assert.ok(maskSvg.includes('x="20.0" y="70.0"'));
+assert.ok(maskSvg.includes('x="380.0" y="10.0"'));
 assert.strictEqual(fluidApp.children.length, 1);
 fluidManager.setTheme('classic');
 assert.strictEqual(fluidApp.children.length, 0);

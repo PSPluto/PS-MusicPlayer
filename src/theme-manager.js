@@ -64,7 +64,15 @@ function createFluidTheme() {
                 const bounds = island.getBoundingClientRect();
                 if (!bounds.width || !bounds.height) return null;
                 const style = view.getComputedStyle(island);
-                if (style.display === 'none' || style.visibility === 'hidden') return null;
+                const isAriaHidden = island.getAttribute
+                    && island.getAttribute('aria-hidden') === 'true';
+                const opacity = Number.parseFloat(style.opacity);
+                if (style.display === 'none' ||
+                    style.visibility === 'hidden' ||
+                    isAriaHidden ||
+                    (Number.isFinite(opacity) && opacity <= 0.01)) {
+                    return null;
+                }
                 return {
                     x: Math.max(0, bounds.left - appBounds.left),
                     y: Math.max(0, bounds.top - appBounds.top),
@@ -125,7 +133,7 @@ function createFluidTheme() {
             frame.title = 'Audio-reactive fluid simulation';
             frame.style.display = 'block';
             frame.style.visibility = 'hidden';
-            frame.style.width = '364px';
+            frame.style.width = '664px';
             frame.style.height = '534px';
             frame.src = 'vendor/webgl-fluid/fluid.html';
             appElement.prepend(frame);

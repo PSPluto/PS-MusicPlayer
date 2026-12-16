@@ -409,6 +409,8 @@ let savedWindowHeight = 210;
 let contextMenuExpanded = false;
 let contextMenuExpandedWidth = 380;
 let contextMenuExpandedHeight = 210;
+let sideMenuExpanded = false;
+let sideMenuHeight = 310;
 let lastVisualizerColor = 'rgb(20, 20, 20)';
 let currentTrackData = null;
 let autoHideTimer = null;
@@ -1221,8 +1223,8 @@ ipcMain.handle('select-icon-file', async () => {
   return result.filePaths[0];
 });
 
-function applyWindowSize(width, height) {
-  savedWindowHeight = height;
+function applyWindowSize(width, height, updateSavedHeight = true) {
+  if (updateSavedHeight) savedWindowHeight = height;
   mainWindow.setMinimumSize(width, height);
   mainWindow.setMaximumSize(width, height);
   mainWindow.setSize(width, height);
@@ -1237,6 +1239,9 @@ ipcMain.on('resize-window', (event, mode) => {
   } else {
     applyWindowSize(380, 210);
   }
+  if (sideMenuExpanded) {
+    applyWindowSize(380 + 280 + MENU_GAP + SHADOW_BLEED, Math.max(savedWindowHeight, sideMenuHeight), false);
+  }
 });
 
 ipcMain.handle('expand-for-context-menu', (event, menuWidth, extraHeight = 0) => {
@@ -1245,7 +1250,7 @@ ipcMain.handle('expand-for-context-menu', (event, menuWidth, extraHeight = 0) =>
   if (contextMenuExpanded && contextMenuExpandedWidth === newWidth && contextMenuExpandedHeight === newHeight) {
     return;
   }
-  applyWindowSize(newWidth, newHeight);
+  applyWindowSize(newWidth, newHeight, false);
   contextMenuExpanded = true;
   contextMenuExpandedWidth = newWidth;
   contextMenuExpandedHeight = newHeight;
@@ -1255,11 +1260,34 @@ ipcMain.handle('collapse-after-context-menu', () => {
   if (!contextMenuExpanded) {
     return;
   }
-  applyWindowSize(380, savedWindowHeight);
   contextMenuExpanded = false;
   contextMenuExpandedWidth = 380;
   contextMenuExpandedHeight = savedWindowHeight;
+  if (!sideMenuExpanded) {
+    applyWindowSize(380, savedWindowHeight, false);
+  }
 });
+
+const expandSideMenu = (event, requiredHeight = 310) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const width = 380 + 280 + MENU_GAP + SHADOW_BLEED;
+  sideMenuHeight = Math.max(310, Number.isFinite(requiredHeight) ? Math.ceil(requiredHeight) : 310);
+  const height = Math.max(savedWindowHeight, sideMenuHeight);
+  applyWindowSize(width, height, false);
+  sideMenuExpanded = true;
+};
+ipcMain.handle('expand-for-side-menu', expandSideMenu);
+ipcMain.handle('expand-for-audio-effects', expandSideMenu);
+
+const collapseSideMenu = () => {
+  if (!sideMenuExpanded || !mainWindow || mainWindow.isDestroyed()) return;
+  applyWindowSize(contextMenuExpanded ? contextMenuExpandedWidth : 380,
+    contextMenuExpanded ? contextMenuExpandedHeight : savedWindowHeight, false);
+  sideMenuExpanded = false;
+  sideMenuHeight = 310;
+};
+ipcMain.handle('collapse-after-side-menu', collapseSideMenu);
+ipcMain.handle('collapse-after-audio-effects', collapseSideMenu);
 
 ipcMain.on('set-always-on-top', (event, value) => {
   if (typeof value !== 'boolean') return;

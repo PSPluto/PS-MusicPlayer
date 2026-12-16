@@ -52,6 +52,29 @@ const EQUALIZER_PRESETS = {
     }
 };
 
+const AUDIO_EFFECT_PRESETS = {
+    flat: {
+        labelKey: 'audio-effects-preset-flat',
+        settings: { lowFrequency: 0, reverb: 0, highFrequency: 0, stereoWidth: 100, compressor: 0 }
+    },
+    bass: {
+        labelKey: 'audio-effects-preset-bass',
+        settings: { lowFrequency: 5, reverb: 5, highFrequency: 1, stereoWidth: 100, compressor: 15 }
+    },
+    vocal: {
+        labelKey: 'audio-effects-preset-vocal',
+        settings: { lowFrequency: -2, reverb: 10, highFrequency: 4, stereoWidth: 100, compressor: 35 }
+    },
+    spacious: {
+        labelKey: 'audio-effects-preset-spacious',
+        settings: { lowFrequency: 1, reverb: 45, highFrequency: 2, stereoWidth: 160, compressor: 10 }
+    },
+    warm: {
+        labelKey: 'audio-effects-preset-warm',
+        settings: { lowFrequency: 3, reverb: 20, highFrequency: -3, stereoWidth: 110, compressor: 25 }
+    }
+};
+
 const EQ_BANDS = [
     { type: 'lowshelf',  frequency: 60,   q: 1 },
     { type: 'peaking',   frequency: 250,  q: 1 },
@@ -99,6 +122,16 @@ class AudioEffectsManager {
             return filter;
         });
 
+        this.lowFrequencyFilter = audioCtx.createBiquadFilter();
+        this.lowFrequencyFilter.type = 'lowshelf';
+        this.lowFrequencyFilter.frequency.value = 100;
+        this.lowFrequencyFilter.gain.value = 0;
+        this.highFrequencyFilter = audioCtx.createBiquadFilter();
+        this.highFrequencyFilter.type = 'highshelf';
+        this.highFrequencyFilter.frequency.value = 8000;
+        this.highFrequencyFilter.gain.value = 0;
+        this.settings = { lowFrequency: 0, reverb: 0, highFrequency: 0, stereoWidth: 100, compressor: 0 };
+
         // 1. DynamicsCompressor
         this.liveCompressor = audioCtx.createDynamicsCompressor();
         this.liveCompressor.threshold.value = 0;
@@ -130,6 +163,17 @@ class AudioEffectsManager {
         this.liveDelayL.delayTime.value = 0;
         this.liveDelayR.delayTime.value = 0;
 
+        this.widthSplitter = audioCtx.createChannelSplitter(2);
+        this.widthMerger = audioCtx.createChannelMerger(2);
+        this.widthLeftDirect = audioCtx.createGain();
+        this.widthRightToLeft = audioCtx.createGain();
+        this.widthLeftToRight = audioCtx.createGain();
+        this.widthRightDirect = audioCtx.createGain();
+        this.widthLeftDirect.gain.value = 1;
+        this.widthRightToLeft.gain.value = 0;
+        this.widthLeftToRight.gain.value = 0;
+        this.widthRightDirect.gain.value = 1;
+
         // 5. Post-FX makeup gain
         this.liveMakeupGain = audioCtx.createGain();
         this.liveMakeupGain.gain.value = 1.0;
@@ -140,8 +184,10 @@ class AudioEffectsManager {
             lastNode.connect(filter);
             lastNode = filter;
         });
+        lastNode.connect(this.lowFrequencyFilter);
+        this.lowFrequencyFilter.connect(this.highFrequencyFilter);
 
-        lastNode.connect(this.liveCompressor);
+        this.highFrequencyFilter.connect(this.liveCompressor);
         this.liveCompressor.connect(this.liveSaturator);
 
         this.liveSaturator.connect(this.liveDryGain);
@@ -156,7 +202,17 @@ class AudioEffectsManager {
         this.liveDelayL.connect(this.liveMerger, 0, 0);
         this.liveDelayR.connect(this.liveMerger, 0, 1);
 
-        this.liveMerger.connect(this.liveMakeupGain);
+        this.liveMerger.connect(this.widthSplitter);
+        this.widthSplitter.connect(this.widthLeftDirect, 0);
+        this.widthSplitter.connect(this.widthRightToLeft, 1);
+        this.widthSplitter.connect(this.widthLeftToRight, 0);
+        this.widthSplitter.connect(this.widthRightDirect, 1);
+        this.widthLeftDirect.connect(this.widthMerger, 0, 0);
+        this.widthRightToLeft.connect(this.widthMerger, 0, 0);
+        this.widthLeftToRight.connect(this.widthMerger, 0, 1);
+        this.widthRightDirect.connect(this.widthMerger, 0, 1);
+
+        this.widthMerger.connect(this.liveMakeupGain);
         this.liveMakeupGain.connect(analyser);
         analyser.connect(audioCtx.destination);
     }
@@ -164,38 +220,65 @@ class AudioEffectsManager {
     setLiveFxEnabled(enabled) {
         const now = this.audioCtx.currentTime;
         const ramp = 0.08;
+        this.liveFxActive = !!enabled;
+        this.liveCompressor.threshold.setTargetAtTime(this.liveFxActive ? -14 : 0, now, ramp);
+        this.liveCompressor.ratio.setTargetAtTime(this.liveFxActive ? 5 : 1, now, ramp);
+        this.liveSaturator.curve = this.liveFxActive ? buildSaturationCurve(3.5) : null;
+        this.liveDelayL.delayTime.setTargetAtTime(this.liveFxActive ? 0.012 : 0, now, ramp);
+        this.liveDelayR.delayTime.setTargetAtTime(0, now, ramp);
+        this.liveMakeupGain.gain.setTargetAtTime(this.liveFxActive ? 0.92 : 1, now, ramp);
+        this._updateReverb();
+    }
 
-        if (enabled && !this.liveFxActive) {
-            this.liveCompressor.threshold.setTargetAtTime(-14, now, ramp);
-            this.liveCompressor.ratio.setTargetAtTime(5, now, ramp);
+    setLowFrequencyGain(value) {
+        this.settings.lowFrequency = this._clamp(value, -12, 12);
+        this.lowFrequencyFilter.gain.setTargetAtTime(this.settings.lowFrequency, this.audioCtx.currentTime, 0.05);
+    }
 
-            this.liveSaturator.curve = buildSaturationCurve(3.5);
+    setHighFrequencyGain(value) {
+        this.settings.highFrequency = this._clamp(value, -12, 12);
+        this.highFrequencyFilter.gain.setTargetAtTime(this.settings.highFrequency, this.audioCtx.currentTime, 0.05);
+    }
 
-            this.liveReverbGain.gain.setTargetAtTime(0.24, now, ramp);
-            this.liveDryGain.gain.setTargetAtTime(0.76, now, ramp);
+    setReverb(value) {
+        this.settings.reverb = this._clamp(value, 0, 100);
+        this._updateReverb();
+    }
 
-            this.liveDelayL.delayTime.setTargetAtTime(0.012, now, ramp);
-            this.liveDelayR.delayTime.setTargetAtTime(0.0, now, ramp);
+    setStereoWidth(value) {
+        this.settings.stereoWidth = this._clamp(value, 0, 200);
+        const width = this.settings.stereoWidth / 100;
+        const now = this.audioCtx.currentTime;
+        const ramp = 0.05;
+        this.widthLeftDirect.gain.setTargetAtTime((1 + width) / 2, now, ramp);
+        this.widthRightDirect.gain.setTargetAtTime((1 + width) / 2, now, ramp);
+        this.widthRightToLeft.gain.setTargetAtTime((1 - width) / 2, now, ramp);
+        this.widthLeftToRight.gain.setTargetAtTime((1 - width) / 2, now, ramp);
+    }
 
-            this.liveMakeupGain.gain.setTargetAtTime(0.92, now, ramp);
+    setCompressor(value) {
+        this.settings.compressor = this._clamp(value, 0, 100);
+        const amount = this.settings.compressor / 100;
+        const threshold = this.liveFxActive ? Math.min(-14, -24 * amount) : -24 * amount;
+        const ratio = this.liveFxActive ? Math.max(5, 1 + 7 * amount) : 1 + 7 * amount;
+        const now = this.audioCtx.currentTime;
+        this.liveCompressor.threshold.setTargetAtTime(threshold, now, 0.05);
+        this.liveCompressor.ratio.setTargetAtTime(ratio, now, 0.05);
+    }
 
-            this.liveFxActive = true;
-        } else if (!enabled && this.liveFxActive) {
-            this.liveCompressor.threshold.setTargetAtTime(0, now, ramp);
-            this.liveCompressor.ratio.setTargetAtTime(1, now, ramp);
-
-            this.liveSaturator.curve = null;
-
-            this.liveReverbGain.gain.setTargetAtTime(0, now, ramp);
-            this.liveDryGain.gain.setTargetAtTime(1, now, ramp);
-
-            this.liveDelayL.delayTime.setTargetAtTime(0, now, ramp);
-            this.liveDelayR.delayTime.setTargetAtTime(0, now, ramp);
-
-            this.liveMakeupGain.gain.setTargetAtTime(1.0, now, ramp);
-
-            this.liveFxActive = false;
+    _clamp(value, min, max) {
+        const numericValue = Number(value);
+        if (!Number.isFinite(numericValue)) {
+            throw new TypeError('Audio effect values must be finite numbers.');
         }
+        return Math.max(min, Math.min(max, numericValue));
+    }
+
+    _updateReverb() {
+        const wet = Math.max(this.settings.reverb / 100 * 0.4, this.liveFxActive ? 0.24 : 0);
+        const now = this.audioCtx.currentTime;
+        this.liveReverbGain.gain.setTargetAtTime(wet, now, 0.08);
+        this.liveDryGain.gain.setTargetAtTime(1 - wet, now, 0.08);
     }
 
     applyPreset(presetKey) {
@@ -210,12 +293,14 @@ class AudioEffectsManager {
         });
 
         this.setLiveFxEnabled(!!preset.fx);
+        this.setCompressor(this.settings.compressor);
         return preset;
     }
 }
 
 module.exports = {
     EQUALIZER_PRESETS,
+    AUDIO_EFFECT_PRESETS,
     EQ_BANDS,
     buildSaturationCurve,
     buildHallImpulse,
